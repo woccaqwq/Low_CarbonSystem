@@ -146,6 +146,16 @@ class CategoryDaoImplTest {
     }
 
     @Test
+    void rejectsDirectReplaceOfReferencedCategoryOnConfiguredConnections() throws SQLException {
+        try (Connection connection = database.getConnection(); Statement statement = connection.createStatement()) {
+            assertThrows(SQLException.class, () -> statement.executeUpdate(
+                    "INSERT OR REPLACE INTO category(category_id,name,parent_id,sort_no)"
+                            + " VALUES (100,'专业课教材',1,1)"));
+            assertEquals(11, new ItemDaoImpl(database).findById(connection, 1).orElseThrow().getCategoryId());
+        }
+    }
+
+    @Test
     void rejectsMissingParentAndTreatsNamesAsParameters() {
         assertThrows(DataAccessException.class, () -> categories.insert(new Category("无效父级", 9999, 0)));
         int id = categories.insert(new Category("x'); DROP TABLE category;--", null, 0));

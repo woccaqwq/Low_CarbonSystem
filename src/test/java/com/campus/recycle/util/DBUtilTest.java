@@ -6,6 +6,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,6 +21,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -83,11 +86,98 @@ class DBUtilTest {
     }
 
     @Test
+    void refusesV2DatabaseWithSameNamedNoOpDeleteGuard() throws SQLException {
+        try (Connection connection = database().getConnection()) {
+            execute(connection, "DROP TRIGGER trg_category_in_use");
+            execute(connection, "CREATE TRIGGER trg_category_in_use BEFORE DELETE ON category BEGIN SELECT 1; END");
+        }
+        assertThrows(DataAccessException.class, () -> database().getConnection());
+        try (Connection connection = openRaw(temporaryDirectory.resolve("data/campus.db"))) {
+            assertEquals(11, number(connection, "SELECT category_id FROM item WHERE item_id=1"));
+            assertEquals(2, number(connection, "PRAGMA user_version"));
+        }
+    }
+
+    @Test
     void refusesV2DatabaseMissingTheReasonColumn() throws SQLException {
         try (Connection connection = database().getConnection()) {
             execute(connection, "ALTER TABLE item DROP COLUMN offline_reason");
         }
         assertThrows(DataAccessException.class, () -> database().getConnection());
+    }
+
+    @Test
+    void refusesV2DatabaseWithReasonColumnButMissingItsCheck() throws SQLException {
+        try (Connection connection = database().getConnection()) {
+            execute(connection, "ALTER TABLE item DROP COLUMN offline_reason");
+            execute(connection, "ALTER TABLE item ADD COLUMN offline_reason TEXT");
+            execute(connection, "UPDATE item SET offline_reason='' WHERE item_id=1");
+        }
+        assertThrows(DataAccessException.class, () -> database().getConnection());
+        try (Connection connection = openRaw(temporaryDirectory.resolve("data/campus.db"))) {
+            assertEquals("", text(connection, "SELECT offline_reason FROM item WHERE item_id=1"));
+            assertEquals(2, number(connection, "PRAGMA user_version"));
+        }
+    }
+
+    @Test
+    void refusesV2DatabaseWithEnabledColumnButMissingItsCheck() throws SQLException {
+        Path file = temporaryDirectory.resolve("data/campus.db");
+        try (Connection connection = database().getConnection()) {
+            execute(connection, "PRAGMA writable_schema=ON");
+            execute(connection, "UPDATE sqlite_schema SET sql=replace(sql,' CHECK (enabled IN (0, 1))','')"
+                    + " WHERE type='table' AND name='category'");
+        }
+        try (Connection connection = openRaw(file)) {
+            // 验证列的属性未改变，但数据库已经接受本应被 CHECK 拒绝的值。
+            execute(connection, "UPDATE category SET enabled=2 WHERE category_id=1");
+        }
+        assertThrows(DataAccessException.class, () -> database().getConnection());
+        try (Connection connection = openRaw(file)) {
+            assertEquals(2, number(connection, "SELECT enabled FROM category WHERE category_id=1"));
+            assertEquals(2, number(connection, "PRAGMA user_version"));
+        }
+    }
+
+    @Test
+    void rechecksAnApparentlyEmptyDatabaseBeforeRunningDestructiveBootstrapScripts() throws Exception {
+        Path file = temporaryDirectory.resolve("concurrent-fresh.db");
+        AtomicBoolean competingWriterRan = new AtomicBoolean();
+        try (Connection connection = openRaw(file)) {
+            Connection observed = beforeFirstTransaction(connection, () -> {
+                try (Connection competing = openRaw(file)) {
+                    execute(competing, "CREATE TABLE sys_config (value TEXT)");
+                    execute(competing, "INSERT INTO sys_config VALUES ('其他进程写入')");
+                    competingWriterRan.set(true);
+                }
+            });
+            assertThrows(SQLException.class, () -> DatabaseInitializer.initialize(observed));
+            assertTrue(competingWriterRan.get());
+        }
+        try (Connection connection = openRaw(file)) {
+            assertEquals("其他进程写入", text(connection, "SELECT value FROM sys_config"));
+            assertEquals(0, number(connection, "PRAGMA user_version"));
+        }
+    }
+
+    @Test
+    void rechecksV1AfterAnotherConnectionCommitsTheUpgrade() throws Exception {
+        Path file = versionOneDatabase();
+        AtomicBoolean competingWriterRan = new AtomicBoolean();
+        try (Connection connection = openRaw(file)) {
+            Connection observed = beforeFirstTransaction(connection, () -> {
+                try (Connection competing = DBUtil.forPath(file).getConnection()) {
+                    execute(competing, "UPDATE item SET offline_reason='并发迁移已提交' WHERE item_id=101");
+                    competingWriterRan.set(true);
+                }
+            });
+            DatabaseInitializer.initialize(observed);
+            assertTrue(competingWriterRan.get());
+            assertTrue(connection.getAutoCommit());
+            assertEquals(2, number(connection, "PRAGMA user_version"));
+            assertEquals("并发迁移已提交",
+                    text(connection, "SELECT offline_reason FROM item WHERE item_id=101"));
+        }
     }
 
     @Test
@@ -272,6 +362,31 @@ class DBUtilTest {
         try (Statement statement = connection.createStatement()) {
             statement.executeUpdate(sql);
         }
+    }
+
+    private static Connection openRaw(Path file) throws SQLException {
+        return DriverManager.getConnection("jdbc:sqlite:" + file);
+    }
+
+    private static Connection beforeFirstTransaction(Connection connection, SqlAction competingWrite) {
+        AtomicBoolean firstTransaction = new AtomicBoolean(true);
+        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("setAutoCommit") && Boolean.FALSE.equals(args[0])
+                            && firstTransaction.getAndSet(false)) {
+                        competingWrite.run();
+                    }
+                    try {
+                        return method.invoke(connection, args);
+                    } catch (InvocationTargetException failure) {
+                        throw failure.getCause();
+                    }
+                });
+    }
+
+    @FunctionalInterface
+    private interface SqlAction {
+        void run() throws SQLException;
     }
 
     private Path versionOneDatabase() throws IOException, SQLException {
