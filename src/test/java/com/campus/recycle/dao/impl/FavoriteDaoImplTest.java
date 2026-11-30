@@ -106,6 +106,10 @@ class FavoriteDaoImplTest {
 
     @Test
     void keepsFavoriteVisibleWhenCategoryIsDeleted() {
+        ItemDaoImpl items = new ItemDaoImpl(database);
+        Item item = items.findById(1).orElseThrow();
+        item.setCategoryId(null);
+        assertEquals(1, items.update(item));
         new CategoryDaoImpl(database).deleteById(11);
         Favorite saved = favorites.findByUser(3, 1, 10).getItems().get(1);
         assertEquals(1, saved.getItemId());

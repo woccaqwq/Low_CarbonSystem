@@ -11,6 +11,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.List;
 
@@ -43,6 +44,52 @@ class CategoryDaoImplTest {
         List<Category> all = categories.findAll();
         assertEquals(List.of(1, 11, 21, 31, 41), all.subList(0, 5).stream()
                 .map(Category::getCategoryId).toList());
+    }
+
+    @Test
+    void listsSelectableCategoriesInOrderAndRestoresChildrenAfterParentIsEnabled() {
+        assertEquals(1, categories.updateEnabled(1, false));
+        assertEquals(1, categories.updateEnabled(21, false));
+        assertEquals(0, categories.updateEnabled(9999, false));
+
+        assertEquals(List.of(31, 41, 2, 22, 32, 42, 3, 23, 4),
+                categories.findEnabled().stream().map(Category::getCategoryId).toList());
+        assertFalse(categories.findById(1).orElseThrow().isEnabled());
+        assertTrue(categories.findById(11).orElseThrow().isEnabled());
+        assertEquals(14, categories.findAll().size());
+
+        assertEquals(1, categories.updateEnabled(1, true));
+        assertTrue(categories.findEnabled().stream().anyMatch(category -> category.getCategoryId() == 11));
+        assertFalse(categories.findEnabled().stream().anyMatch(category -> category.getCategoryId() == 21));
+    }
+
+    @Test
+    void persistsExplicitEnabledFlagOnInsertAndKeepsItDuringOrdinaryUpdates() {
+        Category input = new Category("已停用分类", null, 10);
+        assertTrue(input.isEnabled());
+        input.setEnabled(false);
+        int id = categories.insert(input);
+        input.setCategoryId(id);
+        input.setName("改名后仍停用");
+        input.setEnabled(true);
+
+        assertEquals(1, categories.update(input));
+        Category saved = categories.findById(id).orElseThrow();
+        assertEquals("改名后仍停用", saved.getName());
+        assertFalse(saved.isEnabled());
+    }
+
+    @Test
+    void enabledOperationsShareCallerTransaction() throws SQLException {
+        try (Connection connection = database.getConnection()) {
+            connection.setAutoCommit(false);
+            assertEquals(1, categories.updateEnabled(connection, 1, false));
+            assertEquals(10, categories.findEnabled(connection).size());
+            assertEquals(14, categories.findEnabled().size());
+            assertFalse(connection.getAutoCommit());
+            connection.rollback();
+        }
+        assertEquals(14, categories.findEnabled().size());
     }
 
     @Test
@@ -82,13 +129,19 @@ class CategoryDaoImplTest {
     }
 
     @Test
-    void protectsParentsAndNullsItemCategoryWhenDeletingLeaf() throws Exception {
+    void protectsParentsAndReferencedLeavesWithoutRemovingItemCategory() throws Exception {
         assertThrows(DataAccessException.class, () -> categories.deleteById(1));
-        assertEquals(1, categories.deleteById(11));
+        assertThrows(DataAccessException.class, () -> categories.deleteById(11));
+        assertThrows(DataAccessException.class, () -> categories.deleteById(13));
+        assertThrows(DataAccessException.class, () -> categories.deleteById(41));
+        try (Connection connection = database.getConnection(); Statement statement = connection.createStatement()) {
+            statement.execute("PRAGMA foreign_keys=OFF");
+            assertThrows(SQLException.class, () -> statement.executeUpdate("DELETE FROM category WHERE category_id=11"));
+        }
         try (Connection connection = database.getConnection(); Statement statement = connection.createStatement();
              ResultSet result = statement.executeQuery("SELECT category_id FROM item WHERE item_id=1")) {
             assertTrue(result.next());
-            assertNull(result.getObject(1));
+            assertEquals(11, result.getInt(1));
         }
     }
 
@@ -108,14 +161,14 @@ class CategoryDaoImplTest {
             Category inserted = categories.findById(connection, id).orElseThrow();
             inserted.setName("临时修改");
             assertEquals(1, categories.update(connection, inserted));
-            assertEquals(1, categories.deleteById(connection, 13));
+            assertEquals(1, categories.deleteById(connection, 12));
             assertEquals(14, categories.findAll(connection).size());
             assertFalse(connection.getAutoCommit());
             assertFalse(connection.isClosed());
             connection.rollback();
         }
         assertEquals(14, categories.findAll().size());
-        assertTrue(categories.findById(13).isPresent());
+        assertTrue(categories.findById(12).isPresent());
         assertTrue(categories.findAll().stream().noneMatch(category -> category.getName().startsWith("临时")));
     }
 

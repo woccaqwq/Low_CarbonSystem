@@ -87,6 +87,10 @@ class StatDaoImplTest {
 
     @Test
     void retainsUncategorizedItemsAndFlowsAfterCategoryDeletion() {
+        ItemDaoImpl items = new ItemDaoImpl(database);
+        Item item = items.findById(1).orElseThrow();
+        item.setCategoryId(null);
+        assertEquals(1, items.update(item));
         new CategoryDaoImpl(database).deleteById(11);
         List<CategoryStat> rows = stats.countByCategory();
         CategoryStat unknown = category(rows, null);

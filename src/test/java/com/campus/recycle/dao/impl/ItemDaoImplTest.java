@@ -216,6 +216,9 @@ class ItemDaoImplTest {
 
     @Test
     void retainsItemsAfterTheirCategoryIsDeleted() {
+        Item original = items.findById(1).orElseThrow();
+        original.setCategoryId(null);
+        assertEquals(1, items.update(original));
         assertEquals(1, new CategoryDaoImpl(database).deleteById(11));
         Item saved = items.findById(1).orElseThrow();
         assertNull(saved.getCategoryId());

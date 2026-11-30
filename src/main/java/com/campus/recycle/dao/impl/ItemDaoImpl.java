@@ -7,6 +7,7 @@ import com.campus.recycle.entity.PageResult;
 import com.campus.recycle.entity.enums.ItemStatus;
 import com.campus.recycle.util.DBUtil;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
@@ -18,7 +19,9 @@ import java.util.Optional;
 /** 物品 JDBC 实现；使用完整 JOIN 读取描述、更新时间及展示字段。 */
 public final class ItemDaoImpl extends BaseDao<Item> implements ItemDao {
     private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-    private static final String SELECT = "SELECT i.*,u.nickname AS owner_nickname,u.credit_score AS owner_credit,"
+    private static final String SELECT = "SELECT i.item_id,i.owner_id,i.category_id,i.title,i.description,"
+            + "i.price,i.trade_type,i.status,i.tags,i.view_count,i.created_at,i.updated_at,"
+            + "u.nickname AS owner_nickname,u.credit_score AS owner_credit,"
             + "c.name AS category_name FROM item i LEFT JOIN sys_user u ON u.user_id=i.owner_id "
             + "LEFT JOIN category c ON c.category_id=i.category_id";
     private static final String INSERT = "INSERT INTO item "
@@ -46,6 +49,14 @@ public final class ItemDaoImpl extends BaseDao<Item> implements ItemDao {
     @Override
     public int updateStatus(int itemId, ItemStatus status) {
         return withConnection(connection -> updateStatus(connection, itemId, status));
+    }
+    @Override
+    public int offlineWithReason(int itemId, String reason) {
+        return withConnection(connection -> offlineWithReason(connection, itemId, reason));
+    }
+    @Override
+    public Optional<String> findOfflineReasonForOwner(int itemId, int ownerId) {
+        return withConnection(connection -> findOfflineReasonForOwner(connection, itemId, ownerId));
     }
     @Override
     public int increaseViewCount(int itemId) {
@@ -84,8 +95,35 @@ public final class ItemDaoImpl extends BaseDao<Item> implements ItemDao {
     @Override
     public int updateStatus(Connection connection, int itemId, ItemStatus status) {
         if (status == null) { throw new IllegalArgumentException("状态不能为空"); }
-        return onConnection(connection, current -> update(current, "UPDATE item SET status=? WHERE item_id=?",
-                status.name(), itemId));
+        String sql = "UPDATE item SET status=?, offline_reason=CASE WHEN ?='OFF_SHELF'"
+                + " THEN offline_reason ELSE NULL END WHERE item_id=?";
+        return onConnection(connection, current -> update(current, sql, status.name(), status.name(), itemId));
+    }
+    @Override
+    public int offlineWithReason(Connection connection, int itemId, String reason) {
+        if (itemId <= 0) {
+            throw new IllegalArgumentException("物品编号必须为正整数");
+        }
+        if (reason == null || reason.isBlank() || reason.indexOf(0) >= 0
+                || reason.codePointCount(0, reason.length()) > 200) {
+            throw new IllegalArgumentException("下架原因须为 1–200 个 Unicode 码点且不可为空白或包含 NUL");
+        }
+        return onConnection(connection, current -> update(current,
+                "UPDATE item SET status='OFF_SHELF',offline_reason=? WHERE item_id=?"
+                        + " AND status IN ('ON_SALE','OFF_SHELF')", reason, itemId));
+    }
+    @Override
+    public Optional<String> findOfflineReasonForOwner(Connection connection, int itemId, int ownerId) {
+        return onConnection(connection, current -> {
+            try (PreparedStatement statement = current.prepareStatement(
+                    "SELECT offline_reason FROM item WHERE item_id=? AND owner_id=? AND status='OFF_SHELF'")) {
+                statement.setInt(1, itemId);
+                statement.setInt(2, ownerId);
+                try (ResultSet result = statement.executeQuery()) {
+                    return result.next() ? Optional.ofNullable(result.getString("offline_reason")) : Optional.empty();
+                }
+            }
+        });
     }
     @Override
     public int increaseViewCount(Connection connection, int itemId) {

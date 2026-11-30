@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -11,15 +12,20 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** 仅在空库中执行迭代一脚本；版本或结构不匹配时停止，不重置已有数据。 */
+/** 空库初始化和版本迁移；拒绝无法识别的版本或不完整的结构。 */
 final class DatabaseInitializer {
-    private static final int SCHEMA_VERSION = 1;
+    private static final int LEGACY_VERSION = 1;
+    private static final int SCHEMA_VERSION = 2;
     private static final String SCHEMA_RESOURCE = "/sql/04_数据库建表脚本_schema.sql";
     private static final String DATA_RESOURCE = "/sql/05_初始化数据脚本_init_data.sql";
+    private static final String V2_RESOURCE = "/sql/V2__category_availability_and_item_offline_reason.sql";
     private static final Set<String> REQUIRED_OBJECTS = Set.of(
             "table:sys_user", "table:category", "table:item", "table:favorite", "table:flow_record",
             "table:review", "table:operation_log", "table:sys_config", "view:v_item_list",
             "trigger:trg_item_updated_at", "trigger:trg_flow_finished_at");
+    private static final Set<String> V2_OBJECTS = Set.of(
+            "trigger:trg_category_in_use", "trigger:trg_item_category_available_insert",
+            "trigger:trg_item_category_available_update");
 
     private DatabaseInitializer() {
     }
@@ -33,35 +39,41 @@ final class DatabaseInitializer {
             throws SQLException, IOException {
         int version = readVersion(connection);
         if (version == SCHEMA_VERSION) {
-            validateObjects(connection);
+            validateV2(connection);
             return;
         }
-        if (version != 0) {
+        if (version != 0 && version != LEGACY_VERSION) {
             throw new SQLException("数据库版本不兼容：" + version + "，当前支持版本：" + SCHEMA_VERSION);
         }
-        if (!readObjects(connection).isEmpty()) {
+        boolean fresh = version == 0;
+        if (fresh && !readObjects(connection).isEmpty()) {
             throw new SQLException("检测到未标记版本的已有数据库，需人工确认或迁移，禁止自动重建");
         }
-        String schema = readScript(schemaResource);
-        String data = readScript(dataResource);
-        try (Statement statement = connection.createStatement()) {
-            statement.execute("PRAGMA journal_mode = WAL");
+        String schema = fresh ? readScript(schemaResource) : null;
+        String data = fresh ? readScript(dataResource) : null;
+        String migration = readScript(V2_RESOURCE);
+        if (fresh) {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("PRAGMA journal_mode = WAL");
+            }
         }
-        createDatabase(connection, schema, data);
+        applyV2(connection, fresh, schema, data, migration);
     }
 
-    private static void createDatabase(Connection connection, String schema, String data) throws SQLException {
+    private static void applyV2(Connection connection, boolean fresh, String schema, String data, String migration)
+            throws SQLException {
         connection.setAutoCommit(false);
         try {
-            executeScript(connection, schema);
-            executeScript(connection, data);
-            validateObjects(connection);
+            if (fresh) {
+                executeScript(connection, schema);
+                executeScript(connection, data);
+                validateSeedForeignKeys(connection);
+            } else {
+                validateObjects(connection, REQUIRED_OBJECTS);
+            }
+            executeScript(connection, migration);
+            validateV2(connection);
             try (Statement statement = connection.createStatement()) {
-                try (ResultSet violations = statement.executeQuery("PRAGMA foreign_key_check")) {
-                    if (violations.next()) {
-                        throw new SQLException("初始数据包含外键约束冲突");
-                    }
-                }
                 statement.execute("PRAGMA user_version = " + SCHEMA_VERSION);
             }
             connection.commit();
@@ -75,6 +87,15 @@ final class DatabaseInitializer {
             throw failure;
         }
         connection.setAutoCommit(true);
+    }
+
+    private static void validateSeedForeignKeys(Connection connection) throws SQLException {
+        try (Statement statement = connection.createStatement();
+             ResultSet violations = statement.executeQuery("PRAGMA foreign_key_check")) {
+            if (violations.next()) {
+                throw new SQLException("初始数据包含外键约束冲突");
+            }
+        }
     }
 
     private static int readVersion(Connection connection) throws SQLException {
@@ -96,8 +117,35 @@ final class DatabaseInitializer {
         return objects;
     }
 
-    private static void validateObjects(Connection connection) throws SQLException {
-        Set<String> missing = new HashSet<>(REQUIRED_OBJECTS);
+    private static void validateV2(Connection connection) throws SQLException {
+        Set<String> expected = new HashSet<>(REQUIRED_OBJECTS);
+        expected.addAll(V2_OBJECTS);
+        validateObjects(connection, expected);
+        validateColumn(connection, "category", "enabled", "INTEGER", true, "1");
+        validateColumn(connection, "item", "offline_reason", "TEXT", false, null);
+    }
+
+    private static void validateColumn(Connection connection, String table, String column, String type,
+                                       boolean required, String defaultValue) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT 1 FROM pragma_table_info(?)
+                WHERE name=? AND type=? AND "notnull"=? AND dflt_value IS ?
+                """)) {
+            statement.setString(1, table);
+            statement.setString(2, column);
+            statement.setString(3, type);
+            statement.setBoolean(4, required);
+            statement.setString(5, defaultValue);
+            try (ResultSet result = statement.executeQuery()) {
+                if (!result.next()) {
+                    throw new SQLException("数据库结构不完整，缺失或无效列：" + table + "." + column);
+                }
+            }
+        }
+    }
+
+    private static void validateObjects(Connection connection, Set<String> expected) throws SQLException {
+        Set<String> missing = new HashSet<>(expected);
         missing.removeAll(readObjects(connection));
         if (!missing.isEmpty()) {
             throw new SQLException("数据库结构不完整，缺失对象：" + missing);

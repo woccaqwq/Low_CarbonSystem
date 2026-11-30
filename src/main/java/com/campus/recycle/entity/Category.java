@@ -6,6 +6,7 @@ public final class Category {
     private String name;
     private Integer parentId;
     private int sortNo;
+    private boolean enabled = true;
 
     /** 创建待填充分类。 */
     public Category() { }
@@ -46,6 +47,10 @@ public final class Category {
     public int getSortNo() { return sortNo; }
     /** @param sortNo 排序号，同号时按编号升序 */
     public void setSortNo(int sortNo) { this.sortNo = sortNo; }
+    /** @return 分类自身是否启用，默认启用；选择时还需检查父分类 */
+    public boolean isEnabled() { return enabled; }
+    /** @param enabled 分类自身的新启用状态 */
+    public void setEnabled(boolean enabled) { this.enabled = enabled; }
     /** @return 是否为根分类 */
     public boolean isRoot() { return parentId == null; }
 }
