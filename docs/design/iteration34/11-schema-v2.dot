@@ -1,0 +1,13 @@
+digraph SchemaV2 {
+  graph [rankdir=LR, bgcolor="white", pad="0.3", nodesep="0.6", ranksep="0.8"];
+  node [shape=record, fontname="Arial", fontsize=12, margin="0.18,0.12"];
+  edge [fontname="Arial", fontsize=11];
+  user [label="sys_user|user_id : PK\lnickname\lrole / status\l"];
+  category [label="category|category_id : PK\lparent_id : nullable FK\lname / sort_no\lenabled : 0 or 1 (new)\l"];
+  item [label="item|item_id : PK\lowner_id : FK\lcategory_id : nullable FK\lstatus\loffline_reason : nullable\l(new in V2)\l"];
+  user -> item [label="1 owner : many items"];
+  category -> item [label="0..1 category : many items\nreferenced deletion rejected"];
+  category -> category [label="parent / children"];
+  rules [shape=box, style="rounded", label="V1 -> V2: atomic migration\nDisabled category/parent:\ncannot newly assign\nReason query restricted by:\nitem + owner + OFF_SHELF\nExisting history stays readable"];
+  item -> rules [style=dashed, arrowhead=none];
+}

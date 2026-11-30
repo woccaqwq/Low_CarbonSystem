@@ -1,0 +1,88 @@
+{
+  "sourceCommit": "5bc47d3",
+  "sourceHash": "5647a65abd9f3fe8735f286eb85ea90f69be5a8c098c0e3236106b201af02798",
+  "daoCount": 9,
+  "daoMethodCount": 120,
+  "diagrams": [
+    {
+      "id": "01-domain",
+      "type": "class",
+      "title": "迭代三四领域类图"
+    },
+    {
+      "id": "02-data-access",
+      "type": "class",
+      "title": "迭代三四数据访问与查询类图"
+    },
+    {
+      "id": "03-shared",
+      "type": "class",
+      "title": "迭代三四会话配置统计与异常类图"
+    },
+    {
+      "id": "04-login",
+      "type": "sequence",
+      "title": "登录接入时序"
+    },
+    {
+      "id": "05-search",
+      "type": "sequence",
+      "title": "物品检索接入时序"
+    },
+    {
+      "id": "06-deal",
+      "type": "sequence",
+      "title": "确认成交事务接入时序"
+    },
+    {
+      "id": "07-review",
+      "type": "sequence",
+      "title": "评价与信用事务接入时序"
+    },
+    {
+      "id": "08-stat-export",
+      "type": "sequence",
+      "title": "统计与 CSV 导出接入时序"
+    },
+    {
+      "id": "09-admin-offline",
+      "type": "sequence",
+      "title": "违规下架事务接入时序"
+    },
+    {
+      "id": "10-state",
+      "type": "state",
+      "title": "物品与流转状态图"
+    }
+  ],
+  "generatedTextHashes": {
+    "dao-api.md": "9f776d9d39c48438b8bfdbbdab59d5d1af93774fd6c3157b43bc36c26db59bcd",
+    "entity-fields.md": "39dce2efe189005027bd5d7e03f3e483487b3b472ad9f6266d1011eb6f34d17b",
+    "01-domain.dot": "0c9723b17e412b14ca8bae9095f635fe839c72abccc9934b84e0293c9d82f545",
+    "01-domain.mmd": "6b67332424a256b1ff6303ecf640579b04475e9bb0cbd9e36d923f7a3b2a5c94",
+    "02-data-access.dot": "19b0d72a55b778cc0d681dfc96050cbe0152a65d07b126a129e5f9bec9b33625",
+    "02-data-access.mmd": "387efe63d488c084e0ae748f8759862ad0f56b1400208384d0c8283b421dbf0b",
+    "03-shared.dot": "ade3c9970c265c69067c30c9968ce9247ba26181b3dca80dd23495234d9dbd1b",
+    "03-shared.mmd": "13a29d8527a85d00b2605402f3cacde9c8076855a23642d7d9eba34307e9149f",
+    "04-login.sequence.json": "2af6d0558de1b9dfc6d428233e8fcfa362e475e5e473228aeea1f817ae1d041d",
+    "04-login.mmd": "f31e884ebe7fa6d1b7d771b186083cf49fe4e1fb08ab96a3971e6f04eecb5e50",
+    "04-login.svg": "ebd1cb765ca0dcceb8526e598e319b7c268daf1d6f9e143d02b2734312fcd39f",
+    "05-search.sequence.json": "c988303832884050249317add615d44ab0e10f8a72f2919032cfec98f2310409",
+    "05-search.mmd": "bd3b5901b752f046d4cadcac75ebfd030094dc2cea83c717852680aa60dff463",
+    "05-search.svg": "65789b7d25878b026eb0715bfa05b2f52c7b4370b37b295bab3d147e7921fb7f",
+    "06-deal.sequence.json": "7cd4dac80332b24d0fc6aa6fe6b423f4d6961d5c65265b0b958549f1c4f553f6",
+    "06-deal.mmd": "86b768bbd24fa7817e222b04893bff746a529a5413599272a201e53a9cfb384b",
+    "06-deal.svg": "4285fcf3a6dea6d20b2583e8f0567bf122f71379a8df73ff391f13c72aa6ead6",
+    "07-review.sequence.json": "00ecc4bb07bf7c165cd39938cb27caeafe1fe982c16c5bd1d91d87a90093ef7c",
+    "07-review.mmd": "51256d078d2c0c10abb1f05cfb360e575b4f1140e550e86d091b43d300e7917a",
+    "07-review.svg": "f96e0da579d1e69233bc354608f460ac848a90b35553e056b5d0e8eefbc5dc25",
+    "08-stat-export.sequence.json": "df878c4873792abf11c4abdb2e4f7dc609864fc66d9faed2ef7f68294dad02ce",
+    "08-stat-export.mmd": "1edff284cd948f971323c031e6a9c1f7f381ba310aec4b475df5e5ef4bbb4ad5",
+    "08-stat-export.svg": "31fd9db6b024c191384e6b00a0fd202e02b555783897db7a55419ac8de4ee48b",
+    "09-admin-offline.sequence.json": "bc6a7d4c6ecc97098d3df02ccc3a350499a08c56d2b03460cd368c343d77e2da",
+    "09-admin-offline.mmd": "ca0eef341019f80931269489f5bef68bba87e429c37bf4120c4c64132d49fa01",
+    "09-admin-offline.svg": "a08e8d43ab4697a3168e4712c09073d83258ed421b30a3d8ab55d145ec099c6e",
+    "10-state.mmd": "90303478ffbdb0d1aa06bc5a21e078c692b506791b8d2b726366a9b8e4d9a68d",
+    "10-state.dot": "a4fa5ea5ea93baa54ba15afe0641fccb7e83f13ad5bf9004762c52fa3cf9c669"
+  }
+}

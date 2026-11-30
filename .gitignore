@@ -6,6 +6,7 @@
 /scripts/build-iteration2-design.py
 /scripts/render-design-word.ps1
 /scripts/render-iteration2-diagrams.cjs
+/scripts/__pycache__/
 *.db
 *.db-wal
 *.db-shm
@@ -15,3 +16,5 @@
 .classpath
 .project
 .settings/
+/docs/development/iteration34-member1-acceptance.md
+/文本文档/05_迭代3-4_成员1_设计与实现报告.docx

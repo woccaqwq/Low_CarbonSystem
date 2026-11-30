@@ -1,0 +1,24 @@
+erDiagram
+    SYS_USER ||--o{ ITEM : owns
+    CATEGORY o|--o{ ITEM : categorizes
+    CATEGORY o|--o{ CATEGORY : parent
+    SYS_USER {
+        int user_id PK
+        string nickname
+        string role
+        int status
+    }
+    CATEGORY {
+        int category_id PK
+        int parent_id FK
+        string name
+        int sort_no
+        boolean enabled
+    }
+    ITEM {
+        int item_id PK
+        int owner_id FK
+        int category_id FK
+        string status
+        string offline_reason
+    }
