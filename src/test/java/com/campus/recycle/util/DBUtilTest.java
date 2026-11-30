@@ -57,6 +57,10 @@ class DBUtilTest {
     @Test
     void upgradesOriginalV1DatabaseWithoutReseedingAndPreservesChangesOnReopen() throws Exception {
         Path file = versionOneDatabase();
+        try (Connection connection = openRaw(file)) {
+            execute(connection, "CREATE TABLE user_notes (note TEXT NOT NULL)");
+            execute(connection, "INSERT INTO user_notes VALUES ('保留自建表')");
+        }
         DBUtil upgraded = DBUtil.forPath(file);
         try (Connection connection = upgraded.getConnection()) {
             assertEquals(2, number(connection, "PRAGMA user_version"));
@@ -74,6 +78,41 @@ class DBUtilTest {
             assertEquals(0, number(connection, "SELECT enabled FROM category WHERE category_id=12"));
             assertEquals("已通知", text(connection, "SELECT offline_reason FROM item WHERE item_id=101"));
             assertEquals(4, number(connection, "SELECT count(*) FROM sys_user"));
+            assertEquals("保留自建表", text(connection, "SELECT note FROM user_notes"));
+        }
+    }
+
+    @Test
+    void refusesV1WithRenamedConfigColumnWithoutMigrating() throws Exception {
+        Path file = versionOneDatabase();
+        try (Connection connection = openRaw(file)) {
+            execute(connection, "ALTER TABLE sys_config RENAME COLUMN config_value TO broken_value");
+        }
+
+        assertThrows(DataAccessException.class, () -> DBUtil.forPath(file).getConnection().close());
+
+        try (Connection connection = openRaw(file)) {
+            assertEquals(1, number(connection, "PRAGMA user_version"));
+            assertEquals(0, number(connection,
+                    "SELECT count(*) FROM pragma_table_info('category') WHERE name='enabled'"));
+            assertEquals("2.4", text(connection,
+                    "SELECT broken_value FROM sys_config WHERE config_key='stat.co2.per_item_kg'"));
+        }
+    }
+
+    @Test
+    void refusesV2WithRenamedConfigColumnWithoutChangingData() throws SQLException {
+        Path file = temporaryDirectory.resolve("data/campus.db");
+        try (Connection connection = database().getConnection()) {
+            execute(connection, "ALTER TABLE sys_config RENAME COLUMN config_value TO broken_value");
+        }
+
+        assertThrows(DataAccessException.class, () -> database().getConnection().close());
+
+        try (Connection connection = openRaw(file)) {
+            assertEquals(2, number(connection, "PRAGMA user_version"));
+            assertEquals("2.4", text(connection,
+                    "SELECT broken_value FROM sys_config WHERE config_key='stat.co2.per_item_kg'"));
         }
     }
 

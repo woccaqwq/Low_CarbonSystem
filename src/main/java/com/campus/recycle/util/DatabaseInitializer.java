@@ -29,10 +29,10 @@ final class DatabaseInitializer {
             "table:sys_user", "table:category", "table:item", "table:favorite", "table:flow_record",
             "table:review", "table:operation_log", "table:sys_config", "view:v_item_list",
             "trigger:trg_item_updated_at", "trigger:trg_flow_finished_at");
-    private static final Set<String> V2_DEFINITIONS = Set.of(
-            "table:category", "table:item", "trigger:trg_category_in_use", "trigger:trg_item_category_available_insert",
+    private static final Set<String> V2_TRIGGERS = Set.of(
+            "trigger:trg_category_in_use", "trigger:trg_item_category_available_insert",
             "trigger:trg_item_category_available_update");
-    private static Map<String, String> expectedV2Definitions;
+    private static Map<Integer, Map<String, String>> trustedDefinitionsByVersion;
 
     private DatabaseInitializer() {
     }
@@ -49,7 +49,7 @@ final class DatabaseInitializer {
         }
         int version = readVersion(connection);
         if (version == SCHEMA_VERSION) {
-            validateV2(connection);
+            validateDefinitions(connection, trustedDefinitions(SCHEMA_VERSION));
             return;
         }
         validateVersion(version);
@@ -99,7 +99,7 @@ final class DatabaseInitializer {
             throws SQLException, IOException {
         int version = readVersion(connection);
         if (version == SCHEMA_VERSION) {
-            validateV2(connection);
+            validateDefinitions(connection, trustedDefinitions(SCHEMA_VERSION));
             return;
         }
         validateVersion(version);
@@ -109,10 +109,10 @@ final class DatabaseInitializer {
             executeScript(connection, readScript(dataResource));
             validateSeedForeignKeys(connection);
         } else {
-            validateObjects(readSchema(connection), REQUIRED_OBJECTS);
+            validateDefinitions(connection, trustedDefinitions(LEGACY_VERSION));
         }
         executeScript(connection, readScript(V2_RESOURCE));
-        validateV2(connection);
+        validateDefinitions(connection, trustedDefinitions(SCHEMA_VERSION));
         try (Statement statement = connection.createStatement()) {
             statement.execute("PRAGMA user_version = " + SCHEMA_VERSION);
         }
@@ -158,37 +158,43 @@ final class DatabaseInitializer {
         return definitions;
     }
 
-    private static void validateV2(Connection connection) throws SQLException, IOException {
+    private static void validateDefinitions(Connection connection, Map<String, String> definitions)
+            throws SQLException {
         Map<String, String> actual = readSchema(connection);
-        validateObjects(actual, REQUIRED_OBJECTS);
-        for (Map.Entry<String, String> expected : expectedV2Definitions().entrySet()) {
+        for (Map.Entry<String, String> expected : definitions.entrySet()) {
             if (!expected.getValue().equals(actual.get(expected.getKey()))) {
                 throw new SQLException("数据库结构不完整，缺失或无效定义：" + expected.getKey());
             }
         }
     }
 
-    private static Map<String, String> expectedV2Definitions() throws SQLException, IOException {
-        if (expectedV2Definitions == null) {
-            // 由同一 SQLite 驱动生成参考 DDL，校验时只读取目标库。
+    private static Map<String, String> trustedDefinitions(int version) throws SQLException, IOException {
+        if (trustedDefinitionsByVersion == null) {
+            // 由同一 SQLite 驱动生成各版本的参考 DDL，校验时只读取目标库。
             try (Connection reference = DriverManager.getConnection("jdbc:sqlite::memory:")) {
                 executeScript(reference, readScript(SCHEMA_RESOURCE));
+                Map<String, String> v1 = requiredDefinitions(reference, REQUIRED_OBJECTS);
                 executeScript(reference, readScript(V2_RESOURCE));
-                Map<String, String> definitions = readSchema(reference);
-                validateObjects(definitions, V2_DEFINITIONS);
-                definitions.keySet().retainAll(V2_DEFINITIONS);
-                expectedV2Definitions = Map.copyOf(definitions);
+                Set<String> v2Objects = new HashSet<>(REQUIRED_OBJECTS);
+                v2Objects.addAll(V2_TRIGGERS);
+                trustedDefinitionsByVersion = Map.of(
+                        LEGACY_VERSION, v1,
+                        SCHEMA_VERSION, requiredDefinitions(reference, v2Objects));
             }
         }
-        return expectedV2Definitions;
+        return trustedDefinitionsByVersion.get(version);
     }
 
-    private static void validateObjects(Map<String, String> actual, Set<String> expected) throws SQLException {
-        Set<String> missing = new HashSet<>(expected);
-        missing.removeAll(actual.keySet());
+    private static Map<String, String> requiredDefinitions(Connection reference, Set<String> required)
+            throws SQLException {
+        Map<String, String> definitions = readSchema(reference);
+        Set<String> missing = new HashSet<>(required);
+        missing.removeAll(definitions.keySet());
         if (!missing.isEmpty()) {
-            throw new SQLException("数据库结构不完整，缺失对象：" + missing);
+            throw new SQLException("参考数据库结构不完整，缺失对象：" + missing);
         }
+        definitions.keySet().retainAll(required);
+        return Map.copyOf(definitions);
     }
 
     private static String readScript(String resource) throws IOException {
