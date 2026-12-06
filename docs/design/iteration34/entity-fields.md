@@ -218,3 +218,59 @@
 | status | int | 否 |
 | createdAt | LocalDateTime | 否 |
 | lastLoginAt | LocalDateTime | 否 |
+
+## ActiveUserStat
+
+[类型源](../../../src/main/java/com/campus/recycle/entity/ActiveUserStat.java)
+
+活跃度由成交参与次数乘以 2 再加发布数计算。
+
+| 字段 | Java 类型 | final |
+| --- | --- | --- |
+| userId | int | 是 |
+| nickname | String | 是 |
+| creditScore | int | 是 |
+| dealCount | int | 是 |
+| publishedItemCount | int | 是 |
+
+## ItemForm
+
+[类型源](../../../src/main/java/com/campus/recycle/entity/ItemForm.java)
+
+发布与编辑共用这一表单。桌面端要求选择启用的二级分类。
+
+| 字段 | Java 类型 | final |
+| --- | --- | --- |
+| title | String | 是 |
+| categoryId | Integer | 是 |
+| description | String | 是 |
+| price | double | 是 |
+| tradeType | TradeType | 是 |
+| tags | String | 是 |
+
+## PageSpec
+
+[类型源](../../../src/main/java/com/campus/recycle/entity/PageSpec.java)
+
+页码最小为 1，每页条数限制在 10 至 100 之间。
+
+| 字段 | Java 类型 | final |
+| --- | --- | --- |
+| pageNo | int | 是 |
+| pageSize | int | 是 |
+
+## StatReport
+
+[类型源](../../../src/main/java/com/campus/recycle/entity/StatReport.java)
+
+概览、分类、月份和减排系数取自同一读事务。累计排行单独查询。
+
+| 字段 | Java 类型 | final |
+| --- | --- | --- |
+| from | LocalDate | 是 |
+| to | LocalDate | 是 |
+| overview | StatOverview | 是 |
+| categories | List<CategoryStat> | 是 |
+| months | List<MonthStat> | 是 |
+| co2PerItemKg | double | 是 |
+| co2SavedKg | double | 是 |

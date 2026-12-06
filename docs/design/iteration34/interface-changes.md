@@ -1,6 +1,8 @@
 # 迭代三四接口变更与交接
 
-本轮保留原签名，新增八个方法（四个普通方法与四个 Connection 重载），九 DAO 共 120 个方法。原普通调用继续使用；启停状态和下架原因需由业务层明确接入。
+## 数据库 V2 与基础接口
+
+V2 为九个基础 DAO 增加四对方法，分别用于可选分类、分类启停、违规下架和所有者查询。基础接口共 120 个方法。业务层集成后，活跃排行另增一对查询方法。
 
 | 变更 | 当前契约 | 接入影响 |
 | --- | --- | --- |
@@ -16,4 +18,15 @@
 
 Connection 重载不管理外部连接生命周期；技术错误保留 DataAccessException。updateStatus 离开 OFF_SHELF 清理当前原因；日志保留历史审计。insert 仍返回主键而不回填对象，Optional 与 PageResult 等原约定不变。
 
-统计业务继续由成员二负责，GUI 和可执行发布由成员三负责。本轮记录实际变更及本机验证，不伪造小组三方会议、权限接入或 GUI 验收。
+## 应用层与桌面端
+
+| 用途 | 应用接口 | 数据与权限 |
+| --- | --- | --- |
+| 发布与维护分类 | `enabledCategories`、`allCategories` | 发布表单选用可用的二级分类，后台保留停用项。 |
+| 收藏与下架原因 | `myFavorites`、`isFavorite`、`myOfflineReason` | 门面从当前会话读取用户编号。 |
+| 个人与平台统计 | `myReport`、`platformReport` | 个人范围按发布人和流转参与人限定，平台范围供管理员使用。 |
+| 活跃排行 | `topActiveUsers` | 管理员查询启用的学生，使用 `ActivityRankDao.findTopActive` 的连接重载。 |
+| 账号与日志 | `pageUsers`、`recentLogs` | 门面调用带会话的服务方法，服务重新核对管理员身份。 |
+| 导出明细 | `exportReport` | 复用已生成的报表，三列表头沿用原格式，概览后追加分类和月度数据。 |
+
+服务签名与集成测试见[业务层交付说明](../../development/iteration3-member2-completion.md)。调用先后顺序与界面刷新方式见[桌面交互与应用集成](desktop-integration.md)。

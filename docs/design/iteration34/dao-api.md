@@ -1,10 +1,10 @@
 # 迭代三四 DAO 接口清单
 
-由当前 Java 接口源自动生成，按类型与参数完整保留方法签名，不表示新增 Service 契约。
-九个 DAO 共 60 个普通方法和 60 个 Connection 首参数重载，合计 120 个。
+十个数据访问接口提供 61 个普通方法和 61 个以 Connection 为首参数的重载，共 122 个方法。九个基础接口通过 DaoFactory 获取，ActivityRankDao 由 StatServiceImpl 单独装配。
 
 | 接口 | 实现类 | BaseDao 映射类型 | 普通 | Connection | 工厂方法 |
 | --- | --- | --- | ---: | ---: | --- |
+| ActivityRankDao | ActivityRankDaoImpl | ActiveUserStat | 1 | 1 | 由统计服务装配 |
 | CategoryDao | CategoryDaoImpl | Category | 7 | 7 | getCategoryDao() |
 | FavoriteDao | FavoriteDaoImpl | Favorite | 4 | 4 | getFavoriteDao() |
 | FlowRecordDao | FlowRecordDaoImpl | FlowRecord | 10 | 10 | getFlowRecordDao() |
@@ -14,6 +14,17 @@
 | StatDao | StatDaoImpl | StatCounts | 10 | 10 | getStatDao() |
 | SysConfigDao | SysConfigDaoImpl | SysConfig | 2 | 2 | getSysConfigDao() |
 | UserDao | UserDaoImpl | User | 8 | 8 | getUserDao() |
+
+## ActivityRankDao
+
+[接口源](../../../src/main/java/com/campus/recycle/dao/ActivityRankDao.java)
+
+```java
+List<ActiveUserStat> findTopActive(int limit) throws DataAccessException;
+List<ActiveUserStat> findTopActive(Connection connection, int limit) throws DataAccessException;
+```
+
+查询数量为 1 至 50。仅统计已启用的学生，按累计活跃度降序、信用分降序、用户编号升序排列。
 
 ## CategoryDao
 
