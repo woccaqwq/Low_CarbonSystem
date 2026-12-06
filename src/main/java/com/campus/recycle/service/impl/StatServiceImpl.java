@@ -1,17 +1,24 @@
 package com.campus.recycle.service.impl;
 
+import com.campus.recycle.dao.ActivityRankDao;
 import com.campus.recycle.dao.StatDao;
 import com.campus.recycle.dao.SysConfigDao;
+import com.campus.recycle.dao.UserDao;
 import com.campus.recycle.dao.factory.DaoFactory;
+import com.campus.recycle.dao.impl.ActivityRankDaoImpl;
+import com.campus.recycle.dao.impl.UserDaoImpl;
+import com.campus.recycle.entity.ActiveUserStat;
 import com.campus.recycle.entity.CategoryStat;
 import com.campus.recycle.entity.MonthStat;
 import com.campus.recycle.entity.StatOverview;
 import com.campus.recycle.entity.StatQuery;
 import com.campus.recycle.entity.StatReport;
+import com.campus.recycle.entity.SessionUser;
 import com.campus.recycle.exception.BusinessException;
 import com.campus.recycle.exception.ErrorCode;
 import com.campus.recycle.exception.ValidationException;
 import com.campus.recycle.service.StatService;
+import com.campus.recycle.service.support.Guards;
 import com.campus.recycle.util.CsvExporter;
 import com.campus.recycle.util.DBUtil;
 import java.io.IOException;
@@ -23,15 +30,21 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/** 统计业务实现：单一读事务组装报表、跨年月份合并、配置系数校验与 CSV 导出。 */
+/**
+ * 统计业务实现：单一读事务组装报表、跨年月份合并、配置系数校验与 CSV 导出。
+ * 平台口径与个人口径共用同一套组装逻辑，仅 StatQuery 的范围不同。
+ */
 public final class StatServiceImpl implements StatService {
     private static final String CO2_KEY = "stat.co2.per_item_kg";
+    private static final int RANK_MIN = 1;
+    private static final int RANK_MAX = 50;
 
-    private final DBUtil database;
     private final StatDao stats;
     private final SysConfigDao configs;
     private final CsvExporter exporter;
+    private final ActivityRankDao rankings;
     private final TxSupport tx;
+    private final AdminVerifier verifier;
 
     /** 使用默认连接工厂与 DAO 构造。 */
     public StatServiceImpl() {
@@ -42,22 +55,49 @@ public final class StatServiceImpl implements StatService {
      * 注入依赖，便于测试使用独立数据库。
      */
     public StatServiceImpl(DBUtil database, StatDao stats, SysConfigDao configs, CsvExporter exporter) {
-        this.database = Objects.requireNonNull(database, "database");
+        this(database, stats, configs, exporter, new ActivityRankDaoImpl(database), new UserDaoImpl(database));
+    }
+
+    /**
+     * 完整依赖注入，可替换排行榜 DAO。
+     * @param database 连接工厂 @param stats 统计 DAO @param configs 配置 DAO @param exporter CSV 导出
+     * @param rankings 活跃用户排行 DAO @param users 用户 DAO，用于管理员实时复核
+     */
+    public StatServiceImpl(DBUtil database, StatDao stats, SysConfigDao configs, CsvExporter exporter,
+                           ActivityRankDao rankings, UserDao users) {
+        Objects.requireNonNull(database, "database");
         this.stats = Objects.requireNonNull(stats, "stats");
         this.configs = Objects.requireNonNull(configs, "configs");
         this.exporter = Objects.requireNonNull(exporter, "exporter");
+        this.rankings = Objects.requireNonNull(rankings, "rankings");
         this.tx = new TxSupport(database);
+        this.verifier = new AdminVerifier(users);
     }
 
     @Override
     public StatReport buildReport(LocalDate from, LocalDate to) {
-        StatQuery query = buildQuery(from, to);
+        return assemble(null, from, to);
+    }
+
+    @Override
+    public StatReport buildPersonalReport(int userId, LocalDate from, LocalDate to) throws BusinessException {
+        Guards.requirePositive(userId, "userId");
+        return assemble(userId, from, to);
+    }
+
+    /**
+     * 在同一个读事务中组装报表；userId 为 null 表示全平台口径。
+     * @param userId 个人口径的用户编号或 null @param from 起始日期或 null @param to 结束日期或 null
+     * @return 同一快照的不可变报表
+     */
+    private StatReport assemble(Integer userId, LocalDate from, LocalDate to) {
+        StatQuery query = buildQuery(userId, from, to);
         return tx.call(connection -> {
             StatOverview overview = stats.getOverview(connection, query);
             List<CategoryStat> categories = stats.countByCategory(connection, query);
             List<MonthStat> months = collectMonths(connection, from, to, query);
             double coefficient = readCoefficient(connection);
-            double co2 = Math.round(coefficient * overview.getCounts().getFlowedItemCount() * 100.0) / 100.0;
+            double co2 = StatReportCsv.round2(coefficient * overview.getCounts().getFlowedItemCount());
             return new StatReport(from, to, overview, categories, months, coefficient, co2);
         });
     }
@@ -67,23 +107,8 @@ public final class StatServiceImpl implements StatService {
         if (report == null || target == null) {
             throw new ValidationException("export", ErrorCode.VALIDATION_ERROR);
         }
-        List<String> headers = List.of("统计项", "数值", "说明");
-        List<List<?>> rows = new ArrayList<>();
-        addRow(rows, "统计起始日期", text(report.getFrom()), "闭区间");
-        addRow(rows, "统计结束日期", text(report.getTo()), "闭区间");
-        StatOverview overview = report.getOverview();
-        addRow(rows, "在架物品数", overview.getCounts().getOnSaleItemCount(), "当前状态");
-        addRow(rows, "下架物品数", overview.getCounts().getOffShelfItemCount(), "当前状态");
-        addRow(rows, "已流转物品数", overview.getCounts().getFlowedItemCount(), "用于减排估算");
-        addRow(rows, "待确认意向数", overview.getCounts().getPendingFlowCount(), "意向记录");
-        addRow(rows, "成交记录数", overview.getCounts().getDealFlowCount(), "成交记录");
-        addRow(rows, "取消记录数", overview.getCounts().getCancelledFlowCount(), "意向记录");
-        addRow(rows, "注册用户数", overview.getUserCount(), "当前快照");
-        addRow(rows, "平均信用分", Math.round(overview.getAverageCreditScore() * 100.0) / 100.0, "当前快照");
-        addRow(rows, "每件减排系数(kg)", report.getCo2PerItemKg(), "系统配置");
-        addRow(rows, "减排估算(kg)", report.getCo2SavedKg(), "已流转物品数 × 系数");
         try {
-            return exporter.export(target, headers, rows);
+            return exporter.export(target, StatReportCsv.headers(), StatReportCsv.rows(report));
         } catch (IOException | IllegalArgumentException failure) {
             throw new BusinessException(ErrorCode.CSV_EXPORT_FAILED, failure);
         }
@@ -97,16 +122,27 @@ public final class StatServiceImpl implements StatService {
         double coefficient = configs.findByKey(CO2_KEY)
                 .map(config -> parseCoefficient(config.getConfigValue()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.CONFIG_INVALID));
-        return Math.round(coefficient * flowedItemCount * 100.0) / 100.0;
+        return StatReportCsv.round2(coefficient * flowedItemCount);
     }
 
-    private double readCoefficient(Connection connection) {
-        return configs.findByKey(connection, CO2_KEY)
+    @Override
+    public List<ActiveUserStat> topActiveUsers(int limit, SessionUser admin) throws BusinessException {
+        if (limit < RANK_MIN || limit > RANK_MAX) {
+            throw new ValidationException("limit", ErrorCode.VALIDATION_ERROR);
+        }
+        Guards.requireAdmin(admin);
+        return tx.call(connection -> {
+            verifier.verify(connection, admin.getUserId());
+            return rankings.findTopActive(connection, limit);
+        });
+    }
+
+    private double readCoefficient(Connection connection) {        return configs.findByKey(connection, CO2_KEY)
                 .map(row -> parseCoefficient(row.getConfigValue()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.CONFIG_INVALID));
     }
 
-    /** 兼容需要原始值的调用点；配置缺失或损坏按业务错误拒绝，不回退默认值。 */
+    /** 配置缺失或损坏按业务错误拒绝，不回退默认值。 */
     private static double parseCoefficient(String raw) {
         try {
             double value = Double.parseDouble(raw.trim());
@@ -129,22 +165,15 @@ public final class StatServiceImpl implements StatService {
         return result;
     }
 
-    private static StatQuery buildQuery(LocalDate from, LocalDate to) {
+    private static StatQuery buildQuery(Integer userId, LocalDate from, LocalDate to) {
         StatQuery.Builder builder = StatQuery.builder();
         if (from != null) { builder.from(from); }
         if (to != null) { builder.to(to); }
+        if (userId != null) { builder.userId(userId); }
         try {
             return builder.build();
         } catch (IllegalArgumentException failure) {
             throw new ValidationException("date", ErrorCode.VALIDATION_ERROR, failure);
         }
-    }
-
-    private static void addRow(List<List<?>> rows, String label, Object value, String note) {
-        rows.add(List.of(label, value, note));
-    }
-
-    private static String text(LocalDate date) {
-        return date == null ? "不限" : date.toString();
     }
 }

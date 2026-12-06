@@ -17,6 +17,14 @@ mvn "-Dmaven.repo.local=.mvn-cache" test
 首次运行需联网下载依赖；缓存目录 `.mvn-cache/` 已加入 Git 忽略规则。
 也可以使用普通的 `mvn test`，依赖会写入本机 Maven 配置指定的仓库。
 
+## 迭代三 业务层与界面接口交付（成员二）
+
+- 补齐成员三反馈的 11 项业务接口缺口：分类选择与维护、收藏列表与收藏状态、违规下架原因、个人统计、活跃用户排行、日志与用户查询权限、信用分快照刷新。
+- 新增应用层 `application/ApplicationFacade` 与 `ServiceBundle`：界面只依赖门面，会话身份统一从 `SessionManager` 取得，不再由界面传 userId。
+- 新增跨层集成测试 15 项（真实 SQLite）：完整业务闭环、会话隔离与越权拦截、分类与收藏接口、个人统计口径、排行、成交事务回滚与幂等守卫。
+- 当前全量 316 项测试通过（成员一数据层 301 + 成员二新增 15），`mvn package` 成功。详见 [成员二迭代三交付说明](docs/development/iteration3-member2-completion.md)。
+- 界面接入方式与接口签名见交付说明第 3、4 节；GUI 本体、启动入口与可执行 Jar 仍由成员三负责。
+
 ## 迭代三四数据层当前交付
 
 - 数据库版本 2：新库建库与 V1 增量升级，SQLite 写锁内重新判定版本与空库，失败整体回滚；原初始化 SQL 保持冻结。
@@ -85,13 +93,18 @@ src/main/java/com/campus/recycle/
   dao/UserDao.java CategoryDao.java ItemDao.java FavoriteDao.java FlowRecordDao.java ReviewDao.java StatDao.java
   dao/OperationLogDao.java
   dao/SysConfigDao.java
+  dao/ActivityRankDao.java
   dao/impl/BaseDao.java UserDaoImpl.java CategoryDaoImpl.java ItemDaoImpl.java FavoriteDaoImpl.java
   dao/impl/FlowRecordDaoImpl.java ReviewDaoImpl.java ItemSearchSql.java ItemRowMapper.java
   dao/impl/StatDaoImpl.java StatSql.java
   dao/impl/OperationLogDaoImpl.java
   dao/impl/SysConfigDaoImpl.java
+  dao/impl/ActivityRankDaoImpl.java
   dao/factory/DaoFactory.java
+  application/ServiceBundle.java ApplicationFacade.java
+  service/CategoryService.java
   strategy/SortStrategy.java TimeDescStrategy.java PriceAscStrategy.java CreditDescStrategy.java
+  strategy/CreditPolicy.java StarCreditPolicy.java
   exception/DataAccessException.java
   exception/ErrorCode.java BusinessException.java ValidationException.java
   util/DBUtil.java

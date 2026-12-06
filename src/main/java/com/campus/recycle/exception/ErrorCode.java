@@ -15,6 +15,8 @@ public enum ErrorCode {
     FLOW_NOT_FOUND("流转记录不存在"),
     ITEM_NOT_FOUND("物品不存在"),
     CATEGORY_NOT_FOUND("分类不存在"),
+    CATEGORY_NAME_DUPLICATED("同一父分类下已存在同名分类"),
+    CATEGORY_IN_USE("分类已被物品引用，不能删除"),
     USER_NOT_FOUND_BY_ID("用户不存在"),
     LOGIN_LOCKED("登录失败次数过多，请稍后再试"),
     CSV_EXPORT_FAILED("报表导出失败，请检查目标路径"),

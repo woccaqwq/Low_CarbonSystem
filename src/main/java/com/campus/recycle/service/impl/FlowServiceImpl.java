@@ -7,30 +7,33 @@ import com.campus.recycle.dao.UserDao;
 import com.campus.recycle.dao.factory.DaoFactory;
 import com.campus.recycle.entity.FlowRecord;
 import com.campus.recycle.entity.Item;
-import com.campus.recycle.entity.OperationLog;
 import com.campus.recycle.entity.enums.FlowStatus;
 import com.campus.recycle.entity.enums.ItemStatus;
 import com.campus.recycle.exception.BusinessException;
 import com.campus.recycle.exception.ErrorCode;
-import com.campus.recycle.exception.ValidationException;
 import com.campus.recycle.service.FlowService;
+import com.campus.recycle.service.support.AuditLog;
+import com.campus.recycle.service.support.Guards;
+import com.campus.recycle.service.support.LogAction;
 import com.campus.recycle.util.DBUtil;
 import java.sql.Connection;
 import java.util.List;
 import java.util.Objects;
 
 /**
- * 流转业务实现：意向发起与成交/取消事务。
- * 成交在同一事务内完成流转状态、物品状态、其余意向、双方信用与双方日志；
- * 必需单行更新必须命中 1 行，取消其他意向允许 0 行。
+ * 流转业务实现：意向发起、成交与取消。
+ * 成交的具体结算步骤委托给 {@link DealSettlement}，本类只负责事务边界与调用顺序，
+ * 全部写入仍在同一连接、同一事务内完成。
  */
 public final class FlowServiceImpl implements FlowService {
-    private final DBUtil database;
+    private static final int REMARK_MAX_CODE_POINTS = 500;
+    private static final int REASON_MAX_CODE_POINTS = 200;
+
+    private final TxSupport tx;
     private final FlowRecordDao flows;
     private final ItemDao items;
-    private final UserDao users;
     private final OperationLogDao logs;
-    private final TxSupport tx;
+    private final DealSettlement settlement;
 
     /** 使用默认连接工厂与 DAO 构造。 */
     public FlowServiceImpl() {
@@ -43,30 +46,21 @@ public final class FlowServiceImpl implements FlowService {
      */
     public FlowServiceImpl(DBUtil database, FlowRecordDao flows, ItemDao items,
                            UserDao users, OperationLogDao logs) {
-        this.database = Objects.requireNonNull(database, "database");
+        Objects.requireNonNull(database, "database");
         this.flows = Objects.requireNonNull(flows, "flows");
         this.items = Objects.requireNonNull(items, "items");
-        this.users = Objects.requireNonNull(users, "users");
         this.logs = Objects.requireNonNull(logs, "logs");
         this.tx = new TxSupport(database);
+        this.settlement = new DealSettlement(flows, items, users, logs);
     }
 
     @Override
     public int requestFlow(int itemId, int buyerId, String remark) throws BusinessException {
-        requirePositive(itemId, "itemId");
-        requirePositive(buyerId, "buyerId");
-        if (remark != null && remark.codePointCount(0, remark.length()) > 500) {
-            throw new ValidationException("remark", ErrorCode.VALIDATION_ERROR);
-        }
+        Guards.requirePositive(itemId, "itemId");
+        Guards.requirePositive(buyerId, "buyerId");
+        Guards.requireLength(remark, REMARK_MAX_CODE_POINTS, "remark");
         return tx.call(connection -> {
-            Item item = items.findById(connection, itemId)
-                    .orElseThrow(() -> new BusinessException(ErrorCode.ITEM_NOT_FOUND));
-            if (item.getStatus() != ItemStatus.ON_SALE) {
-                throw new BusinessException(ErrorCode.ITEM_NOT_ON_SALE);
-            }
-            if (item.getOwnerId() == buyerId) {
-                throw new BusinessException(ErrorCode.ITEM_OWN_SELF);
-            }
+            Item item = requireOpenItem(connection, itemId, buyerId);
             if (flows.existsPending(connection, itemId, buyerId)) {
                 throw new BusinessException(ErrorCode.FLOW_DUPLICATED);
             }
@@ -78,59 +72,34 @@ public final class FlowServiceImpl implements FlowService {
 
     @Override
     public void confirmDeal(int flowId, int operatorId) throws BusinessException {
-        requirePositive(flowId, "flowId");
-        requirePositive(operatorId, "operatorId");
+        Guards.requirePositive(flowId, "flowId");
+        Guards.requirePositive(operatorId, "operatorId");
         tx.run(connection -> {
-            FlowRecord record = flows.findById(connection, flowId)
-                    .orElseThrow(() -> new BusinessException(ErrorCode.FLOW_NOT_FOUND));
-            if (record.getSellerId() != operatorId) {
-                throw new BusinessException(ErrorCode.PERMISSION_DENIED);
-            }
-            if (!record.getStatus().canTransferTo(FlowStatus.DEAL)) {
-                throw new BusinessException(ErrorCode.FLOW_STATUS_ILLEGAL);
-            }
-            Item item = items.findById(connection, record.getItemId())
-                    .orElseThrow(() -> new BusinessException(ErrorCode.ITEM_NOT_FOUND));
-            if (item.getStatus() != ItemStatus.ON_SALE) {
-                throw new BusinessException(ErrorCode.ITEM_NOT_ON_SALE);
-            }
-            requireUpdated(flows.updateStatus(connection, flowId, FlowStatus.DEAL));
-            requireUpdated(items.updateStatus(connection, record.getItemId(), ItemStatus.FLOWED));
-            // 0 表示无其他待确认意向，属合法结果。
-            flows.cancelOtherPending(connection, record.getItemId(), flowId);
-            requireUpdated(users.updateCreditScore(connection, record.getSellerId(), 1));
-            requireUpdated(users.updateCreditScore(connection, record.getBuyerId(), 1));
-            logs.insert(connection, new OperationLog(record.getSellerId(), "FLOW_CONFIRM",
-                    "成交流转编号=" + flowId + "（卖家）"));
-            logs.insert(connection, new OperationLog(record.getBuyerId(), "FLOW_CONFIRM",
-                    "成交流转编号=" + flowId + "（买家）"));
+            FlowRecord record = requireFlow(connection, flowId);
+            settlement.settle(connection, record, operatorId);
             return null;
         });
     }
 
     @Override
     public void cancelFlow(int flowId, int operatorId, String reason) throws BusinessException {
-        requirePositive(flowId, "flowId");
-        requirePositive(operatorId, "operatorId");
-        if (reason == null || reason.isBlank()) {
-            throw new ValidationException("reason", ErrorCode.VALIDATION_ERROR);
-        }
-        if (reason.codePointCount(0, reason.length()) > 200) {
-            throw new ValidationException("reason", ErrorCode.VALIDATION_ERROR);
-        }
+        Guards.requirePositive(flowId, "flowId");
+        Guards.requirePositive(operatorId, "operatorId");
+        Guards.requireText(reason, "reason");
+        Guards.requireLength(reason, REASON_MAX_CODE_POINTS, "reason");
         tx.run(connection -> {
-            FlowRecord record = flows.findById(connection, flowId)
-                    .orElseThrow(() -> new BusinessException(ErrorCode.FLOW_NOT_FOUND));
-            if (record.getSellerId() != operatorId && record.getBuyerId() != operatorId) {
+            FlowRecord record = requireFlow(connection, flowId);
+            boolean participant = record.getSellerId() == operatorId || record.getBuyerId() == operatorId;
+            if (!participant) {
                 throw new BusinessException(ErrorCode.PERMISSION_DENIED);
             }
             if (!record.getStatus().canTransferTo(FlowStatus.CANCELLED)) {
                 throw new BusinessException(ErrorCode.FLOW_STATUS_ILLEGAL);
             }
-            requireUpdated(flows.cancel(connection, flowId, reason));
-            logs.insert(connection, new OperationLog(operatorId, "FLOW_CANCEL", "取消流转编号=" + flowId));
-            return null;
-        });
+            Guards.requireUpdated(flows.cancel(connection, flowId, reason), "取消流转");
+            logs.insert(connection, AuditLog.of(operatorId, LogAction.FLOW_CANCEL,
+                    AuditLog.reference("取消流转编号", flowId)));
+            return null;        });
     }
 
     @Override
@@ -139,14 +108,21 @@ public final class FlowServiceImpl implements FlowService {
         return flows.findByUser(userId, status);
     }
 
-    private static void requireUpdated(int rows) {
-        if (rows != 1) {
-            throw new com.campus.recycle.exception.DataAccessException(ErrorCode.DB_ERROR.getMessage(),
-                    new IllegalStateException("成交/取消必需更新命中 " + rows + " 行，应为 1 行"));
+    /** 校验物品存在、在架且非本人发布，避免自买自卖与对已成交物品重复发起意向。 */
+    private Item requireOpenItem(Connection connection, int itemId, int buyerId) {
+        Item item = items.findById(connection, itemId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.ITEM_NOT_FOUND));
+        if (item.getStatus() != ItemStatus.ON_SALE) {
+            throw new BusinessException(ErrorCode.ITEM_NOT_ON_SALE);
         }
+        if (item.getOwnerId() == buyerId) {
+            throw new BusinessException(ErrorCode.ITEM_OWN_SELF);
+        }
+        return item;
     }
 
-    private static void requirePositive(int value, String field) {
-        if (value <= 0) { throw new ValidationException(field, ErrorCode.VALIDATION_ERROR); }
+    private FlowRecord requireFlow(Connection connection, int flowId) {
+        return flows.findById(connection, flowId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.FLOW_NOT_FOUND));
     }
 }

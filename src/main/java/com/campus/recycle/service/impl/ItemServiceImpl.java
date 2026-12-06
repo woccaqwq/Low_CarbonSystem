@@ -10,14 +10,17 @@ import com.campus.recycle.entity.Favorite;
 import com.campus.recycle.entity.Item;
 import com.campus.recycle.entity.ItemForm;
 import com.campus.recycle.entity.ItemQuery;
-import com.campus.recycle.entity.OperationLog;
 import com.campus.recycle.entity.PageResult;
+import com.campus.recycle.entity.PageSpec;
 import com.campus.recycle.entity.SessionUser;
 import com.campus.recycle.entity.enums.ItemStatus;
 import com.campus.recycle.exception.BusinessException;
 import com.campus.recycle.exception.ErrorCode;
 import com.campus.recycle.exception.ValidationException;
 import com.campus.recycle.service.ItemService;
+import com.campus.recycle.service.support.AuditLog;
+import com.campus.recycle.service.support.Guards;
+import com.campus.recycle.service.support.LogAction;
 import com.campus.recycle.util.DBUtil;
 import java.sql.Connection;
 import java.util.Objects;
@@ -56,47 +59,47 @@ public final class ItemServiceImpl implements ItemService {
     @Override
     public int publish(ItemForm form, SessionUser owner) throws BusinessException {
         Objects.requireNonNull(form, "form");
-        requireOwner(owner);
-        int itemId = tx.call(connection -> {
+        Guards.requireLogin(owner);
+        return tx.call(connection -> {
             requireActiveUser(connection, owner.getUserId());
             requireCategory(connection, form.getCategoryId());
             Item item = new Item();
             item.setOwnerId(owner.getUserId());
             applyForm(item, form);
             int newId = items.insert(connection, item);
-            logs.insert(connection, new OperationLog(owner.getUserId(), "ITEM_PUBLISH", "发布物品编号=" + newId));
+            logs.insert(connection, AuditLog.of(owner.getUserId(), LogAction.ITEM_PUBLISH,
+                    AuditLog.reference("发布物品编号", newId)));
             return newId;
         });
-        return itemId;
     }
 
     @Override
     public void update(int itemId, ItemForm form, SessionUser operator) throws BusinessException {
         Objects.requireNonNull(form, "form");
-        requireOwner(operator);
+        Guards.requireLogin(operator);
         tx.run(connection -> {
             Item item = requireItem(connection, itemId);
             requireOwnerOf(item, operator.getUserId());
             requireMutable(item);
             requireCategory(connection, form.getCategoryId());
             applyForm(item, form);
-            requireUpdated(items.update(connection, item));
-            logs.insert(connection, new OperationLog(operator.getUserId(), "ITEM_UPDATE", "修改物品编号=" + itemId));
+            Guards.requireUpdated(items.update(connection, item), "物品修改");
+            logs.insert(connection, AuditLog.of(operator.getUserId(), LogAction.ITEM_UPDATE,
+                    AuditLog.reference("修改物品编号", itemId)));
             return null;
         });
     }
 
     @Override
     public void offline(int itemId, SessionUser operator) throws BusinessException {
-        requireOwner(operator);
+        Guards.requireLogin(operator);
         tx.run(connection -> {
             Item item = requireItem(connection, itemId);
             requireOwnerOf(item, operator.getUserId());
-            if (item.getStatus() != ItemStatus.ON_SALE) {
-                throw new BusinessException(ErrorCode.FLOW_STATUS_ILLEGAL);
-            }
-            requireUpdated(items.updateStatus(connection, itemId, ItemStatus.OFF_SHELF));
-            logs.insert(connection, new OperationLog(operator.getUserId(), "ITEM_OFFLINE", "下架物品编号=" + itemId));
+            requireOnSale(item);
+            Guards.requireUpdated(items.updateStatus(connection, itemId, ItemStatus.OFF_SHELF), "物品下架");
+            logs.insert(connection, AuditLog.of(operator.getUserId(), LogAction.ITEM_OFFLINE,
+                    AuditLog.reference("下架物品编号", itemId)));
             return null;
         });
     }
@@ -116,8 +119,8 @@ public final class ItemServiceImpl implements ItemService {
 
     @Override
     public void favorite(int itemId, int userId) throws BusinessException {
-        requirePositive(itemId, "itemId");
-        requirePositive(userId, "userId");
+        Guards.requirePositive(itemId, "itemId");
+        Guards.requirePositive(userId, "userId");
         if (items.findById(itemId).isEmpty()) {
             throw new BusinessException(ErrorCode.ITEM_NOT_FOUND);
         }
@@ -126,9 +129,30 @@ public final class ItemServiceImpl implements ItemService {
 
     @Override
     public void unfavorite(int itemId, int userId) throws BusinessException {
-        requirePositive(itemId, "itemId");
-        requirePositive(userId, "userId");
+        Guards.requirePositive(itemId, "itemId");
+        Guards.requirePositive(userId, "userId");
         favorites.deleteByUserAndItem(userId, itemId);
+    }
+
+    @Override
+    public PageResult<Favorite> listFavorites(int userId, int pageNo, int pageSize) {
+        PageSpec spec = PageSpec.normalize(pageNo, pageSize);
+        if (userId <= 0) {
+            return new PageResult<>(java.util.List.of(), 0, spec.getPageNo(), spec.getPageSize());
+        }
+        return favorites.findByUser(userId, spec.getPageNo(), spec.getPageSize());
+    }
+
+    @Override
+    public boolean isFavorite(int itemId, int userId) {
+        if (itemId <= 0 || userId <= 0) { return false; }
+        return favorites.exists(userId, itemId);
+    }
+
+    @Override
+    public Optional<String> offlineReason(int itemId, int ownerId) {
+        if (itemId <= 0 || ownerId <= 0) { return Optional.empty(); }
+        return items.findOfflineReasonForOwner(itemId, ownerId);
     }
 
     private static void applyForm(Item item, ItemForm form) {
@@ -157,10 +181,6 @@ public final class ItemServiceImpl implements ItemService {
         }
     }
 
-    private static void requireOwner(SessionUser operator) {
-        if (operator == null) { throw new BusinessException(ErrorCode.PERMISSION_DENIED); }
-    }
-
     private static void requireOwnerOf(Item item, int userId) {
         if (item.getOwnerId() != userId) { throw new BusinessException(ErrorCode.PERMISSION_DENIED); }
     }
@@ -169,14 +189,7 @@ public final class ItemServiceImpl implements ItemService {
         if (item.getStatus() == ItemStatus.FLOWED) { throw new BusinessException(ErrorCode.FLOW_STATUS_ILLEGAL); }
     }
 
-    private static void requireUpdated(int rows) {
-        if (rows != 1) {
-            throw new com.campus.recycle.exception.DataAccessException(ErrorCode.DB_ERROR.getMessage(),
-                    new IllegalStateException("预期更新 1 行，实际 " + rows + " 行"));
-        }
-    }
-
-    private static void requirePositive(int value, String field) {
-        if (value <= 0) { throw new ValidationException(field, ErrorCode.VALIDATION_ERROR); }
+    private static void requireOnSale(Item item) {
+        if (item.getStatus() != ItemStatus.ON_SALE) { throw new BusinessException(ErrorCode.FLOW_STATUS_ILLEGAL); }
     }
 }
