@@ -30,9 +30,19 @@ public interface UserService {
     void changePassword(int userId, String oldPwd, String newPwd) throws BusinessException;
 
     /**
-     * 分页查询用户；返回对象含认证字段，界面与 CSV 不得展示哈希和盐。
+     * 管理员分页查询用户；角色在事务内复核，返回对象含认证字段，界面与 CSV 不得展示哈希和盐。
+     * @param keyword 用户名/昵称关键词 @param pageNo 页码 @param pageSize 每页条数 @param admin 操作人快照
+     * @return 分页结果
+     * @throws BusinessException 非管理员
+     */
+    PageResult<User> pageUsers(String keyword, int pageNo, int pageSize, SessionUser admin) throws BusinessException;
+
+    /**
+     * 兼容旧调用的裸版本，不含角色复核。
      * @param keyword 用户名/昵称关键词 @param pageNo 页码 @param pageSize 每页条数
      * @return 分页结果
+     * @deprecated 存在越权风险，界面与新增代码请使用 {@link #pageUsers(String, int, int, SessionUser)}
      */
+    @Deprecated(forRemoval = true)
     PageResult<User> pageUsers(String keyword, int pageNo, int pageSize);
 }

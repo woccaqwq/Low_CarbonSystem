@@ -1,12 +1,14 @@
 package com.campus.recycle.service.factory;
 
 import com.campus.recycle.service.AdminService;
+import com.campus.recycle.service.CategoryService;
 import com.campus.recycle.service.FlowService;
 import com.campus.recycle.service.ItemService;
 import com.campus.recycle.service.ReviewService;
 import com.campus.recycle.service.StatService;
 import com.campus.recycle.service.UserService;
 import com.campus.recycle.service.impl.AdminServiceImpl;
+import com.campus.recycle.service.impl.CategoryServiceImpl;
 import com.campus.recycle.service.impl.FlowServiceImpl;
 import com.campus.recycle.service.impl.ItemServiceImpl;
 import com.campus.recycle.service.impl.ReviewServiceImpl;
@@ -24,6 +26,7 @@ public final class ServiceFactory {
         private static final ReviewService REVIEW = new ReviewServiceImpl();
         private static final StatService STAT = new StatServiceImpl();
         private static final AdminService ADMIN = new AdminServiceImpl();
+        private static final CategoryService CATEGORY = new CategoryServiceImpl();
     }
 
     /** @return 默认用户 Service 单例 */
@@ -38,4 +41,6 @@ public final class ServiceFactory {
     public static StatService getStatService() { return Services.STAT; }
     /** @return 默认管理员 Service 单例 */
     public static AdminService getAdminService() { return Services.ADMIN; }
+    /** @return 默认分类 Service 单例 */
+    public static CategoryService getCategoryService() { return Services.CATEGORY; }
 }

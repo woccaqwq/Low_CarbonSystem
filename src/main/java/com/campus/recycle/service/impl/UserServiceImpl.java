@@ -3,14 +3,17 @@ package com.campus.recycle.service.impl;
 import com.campus.recycle.dao.OperationLogDao;
 import com.campus.recycle.dao.UserDao;
 import com.campus.recycle.dao.factory.DaoFactory;
-import com.campus.recycle.entity.OperationLog;
 import com.campus.recycle.entity.PageResult;
+import com.campus.recycle.entity.PageSpec;
 import com.campus.recycle.entity.SessionUser;
 import com.campus.recycle.entity.User;
 import com.campus.recycle.exception.BusinessException;
 import com.campus.recycle.exception.ErrorCode;
 import com.campus.recycle.exception.ValidationException;
 import com.campus.recycle.service.UserService;
+import com.campus.recycle.service.support.AuditLog;
+import com.campus.recycle.service.support.Guards;
+import com.campus.recycle.service.support.LogAction;
 import com.campus.recycle.util.DBUtil;
 import com.campus.recycle.util.PasswordUtil;
 import java.sql.Connection;
@@ -24,9 +27,14 @@ import java.util.concurrent.ConcurrentHashMap;
  * 口令只在认证内部使用，不进入日志、快照或异常提示。
  */
 public final class UserServiceImpl implements UserService {
+    /** 连续失败达到该次数即锁定 */
     private static final int MAX_FAILURES = 5;
+    /** 锁定窗口毫秒数 */
     private static final long LOCK_MILLIS = 10L * 60 * 1000;
     private static final String USERNAME_PATTERN = "[A-Za-z0-9_]{3,20}";
+    private static final int PASSWORD_MIN_LENGTH = 6;
+    private static final int PASSWORD_MAX_LENGTH = 20;
+    private static final int NICKNAME_MAX_CODE_POINTS = 30;
 
     private final DBUtil database;
     private final UserDao users;
@@ -34,6 +42,7 @@ public final class UserServiceImpl implements UserService {
     private final PasswordUtil passwords;
     private final TxSupport tx;
     private final Map<String, FailRecord> failures = new ConcurrentHashMap<>();
+    private final AdminVerifier verifier;
 
     /** 使用默认连接工厂与 DAO 构造。 */
     public UserServiceImpl() {
@@ -50,12 +59,26 @@ public final class UserServiceImpl implements UserService {
         this.logs = Objects.requireNonNull(logs, "logs");
         this.passwords = Objects.requireNonNull(passwords, "passwords");
         this.tx = new TxSupport(database);
+        this.verifier = new AdminVerifier(users);
     }
 
     @Override
     public SessionUser login(String username, String rawPassword) throws BusinessException {
-        requireText(username, "username");
-        requireText(rawPassword, "password");
+        User account = authenticate(username, rawPassword);
+        int userId = account.getUserId();
+        LocalDateTime now = LocalDateTime.now();
+        return tx.call(connection -> completeLogin(connection, userId, now));
+    }
+
+    /**
+     * 校验凭据并完成失败计数：账号不存在、口令错误、账号禁用都按同一提示拒绝。
+     * @param username 登录名 @param rawPassword 明文口令
+     * @return 通过校验的账号
+     * @throws BusinessException 凭据错误、账号禁用或处于锁定期
+     */
+    private User authenticate(String username, String rawPassword) {
+        Guards.requireText(username, "username");
+        Guards.requireText(rawPassword, "password");
         checkNotLocked(username);
 
         User account = users.findByUsername(username)
@@ -67,19 +90,23 @@ public final class UserServiceImpl implements UserService {
             throw failure(username, ErrorCode.USER_DISABLED);
         }
         failures.remove(username);
+        return account;
+    }
 
-        int userId = account.getUserId();
-        LocalDateTime now = LocalDateTime.now();
-        return tx.call(connection -> {
-            User current = users.findById(connection, userId)
-                    .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
-            if (!current.isEnabled()) {
-                throw new BusinessException(ErrorCode.USER_DISABLED);
-            }
-            requireUpdated(connection, users.updateLastLogin(connection, userId, now));
-            logs.insert(connection, new OperationLog(userId, "USER_LOGIN", "登录成功"));
-            return SessionUser.from(current);
-        });
+    /**
+     * 在事务内复核账号可用性、记录登录时间与日志，返回最新快照。
+     * @param connection 事务连接 @param userId 账号编号 @param now 登录时间
+     * @return 会话快照
+     */
+    private SessionUser completeLogin(Connection connection, int userId, LocalDateTime now) {
+        User current = users.findById(connection, userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+        if (!current.isEnabled()) {
+            throw new BusinessException(ErrorCode.USER_DISABLED);
+        }
+        Guards.requireUpdated(users.updateLastLogin(connection, userId, now), "登录时间更新");
+        logs.insert(connection, AuditLog.of(userId, LogAction.USER_LOGIN, "登录成功"));
+        return SessionUser.from(current);
     }
 
     @Override
@@ -88,9 +115,7 @@ public final class UserServiceImpl implements UserService {
             throw new ValidationException("username", ErrorCode.VALIDATION_ERROR);
         }
         validatePassword(rawPassword, "password");
-        if (nickname == null || nickname.codePointCount(0, nickname.length()) > 30) {
-            throw new ValidationException("nickname", ErrorCode.VALIDATION_ERROR);
-        }
+        Guards.requireLength(nickname, NICKNAME_MAX_CODE_POINTS, "nickname");
         if (users.findByUsername(username).isPresent()) {
             throw new BusinessException(ErrorCode.USERNAME_DUPLICATED);
         }
@@ -102,15 +127,15 @@ public final class UserServiceImpl implements UserService {
                 throw new BusinessException(ErrorCode.USERNAME_DUPLICATED);
             }
             int userId = users.insert(connection, user);
-            logs.insert(connection, new OperationLog(userId, "USER_REGISTER", "账号注册成功"));
+            logs.insert(connection, AuditLog.of(userId, LogAction.USER_REGISTER, "账号注册成功"));
             return null;
         });
     }
 
     @Override
     public void changePassword(int userId, String oldPwd, String newPwd) throws BusinessException {
-        if (userId <= 0) { throw new ValidationException("userId", ErrorCode.VALIDATION_ERROR); }
-        requireText(oldPwd, "oldPwd");
+        Guards.requirePositive(userId, "userId");
+        Guards.requireText(oldPwd, "oldPwd");
         validatePassword(newPwd, "newPwd");
         User account = users.findById(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND_BY_ID));
@@ -120,17 +145,28 @@ public final class UserServiceImpl implements UserService {
         String salt = passwords.generateSalt();
         String hash = passwords.hash(newPwd, salt);
         tx.run(connection -> {
-            requireUpdated(connection, users.updatePassword(connection, userId, hash, salt));
-            logs.insert(connection, new OperationLog(userId, "PASSWORD_CHANGE", "口令已更新"));
+            Guards.requireUpdated(users.updatePassword(connection, userId, hash, salt), "口令更新");
+            logs.insert(connection, AuditLog.of(userId, LogAction.PASSWORD_CHANGE, "口令已更新"));
             return null;
         });
     }
 
     @Override
+    public PageResult<User> pageUsers(String keyword, int pageNo, int pageSize, SessionUser admin)
+            throws BusinessException {
+        Guards.requireAdmin(admin);
+        PageSpec spec = PageSpec.normalize(pageNo, pageSize);
+        return tx.call(connection -> {
+            verifier.verify(connection, admin.getUserId());
+            return users.findByPage(connection, keyword, spec.getPageNo(), spec.getPageSize());
+        });
+    }
+
+    @Override
+    @Deprecated(forRemoval = true)
     public PageResult<User> pageUsers(String keyword, int pageNo, int pageSize) {
-        int normalizedPage = Math.max(1, pageNo);
-        int normalizedSize = Math.min(100, Math.max(10, pageSize));
-        return users.findByPage(keyword, normalizedPage, normalizedSize);
+        PageSpec spec = PageSpec.normalize(pageNo, pageSize);
+        return users.findByPage(keyword, spec.getPageNo(), spec.getPageSize());
     }
 
     private BusinessException failure(String username, ErrorCode code) {
@@ -159,23 +195,13 @@ public final class UserServiceImpl implements UserService {
         }
     }
 
-    private void requireUpdated(Connection connection, int rows) {
-        if (rows != 1) {
-            throw new com.campus.recycle.exception.DataAccessException(
-                    ErrorCode.DB_ERROR.getMessage(), new IllegalStateException("预期更新 1 行，实际 " + rows + " 行"));
-        }
-    }
-
-    private static void requireText(String value, String field) {
-        if (value == null || value.isBlank()) {
-            throw new ValidationException(field, ErrorCode.VALIDATION_ERROR);
-        }
-    }
-
     private static void validatePassword(String password, String field) {
-        if (password == null || password.length() < 6 || password.length() > 20
-                || !password.chars().anyMatch(Character::isLetter)
-                || !password.chars().anyMatch(Character::isDigit)) {
+        boolean lengthOk = password != null
+                && password.length() >= PASSWORD_MIN_LENGTH && password.length() <= PASSWORD_MAX_LENGTH;
+        boolean mixed = lengthOk
+                && password.chars().anyMatch(Character::isLetter)
+                && password.chars().anyMatch(Character::isDigit);
+        if (!mixed) {
             throw new ValidationException(field, ErrorCode.VALIDATION_ERROR);
         }
     }
