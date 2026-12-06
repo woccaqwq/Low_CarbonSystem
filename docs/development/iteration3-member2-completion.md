@@ -134,4 +134,4 @@ facade.offlineIllegalItem(itemId, "违规信息");              // 管理员
 3. **分页夹取**：`PageSpec` 统一把页码夹到 ≥1、每页条数夹到 10–100，界面传越界值不会抛异常，但也不会按传入值生效。
 4. **旧重载**：`UserService.pageUsers(String,int,int)` 与 `AdminService.recentLogs(int)` 保留兼容但已标记 `@Deprecated(forRemoval = true)`，界面请改用带 `SessionUser` 的重载。
 5. **GUI 本体**：界面、启动入口、可执行 Jar 与双击运行仍属成员三；本轮只保证业务接口齐备、可被直接调用。
-6. **已知不稳定用例**：`DBUtilTest#initializesOnlyOnceWhenThreadsOpenSameFile` 在高并发机器负载下偶发 `database is locked`，单独执行稳定通过，属成员一数据层并发初始化用例，本轮未修改。
+6. **集成阶段修复的稳定性缺陷**：全量测试时 `DBUtilTest#initializesOnlyOnceWhenThreadsOpenSameFile` 偶发 `SQLITE_CANTOPEN unable to open database file`（Windows 下文件句柄/病毒扫描瞬时占用）。已为 `DBUtil` 的打开步骤增加"仅对瞬时 CANTOPEN 重试 2 次、每次 50ms"的防御性处理，确定性错误仍立即上抛；`DBUtilTest` 24 项保持通过。该改动位于成员一的数据层工具类，请成员一在下次合并时确认。

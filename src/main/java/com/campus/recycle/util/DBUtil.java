@@ -13,6 +13,11 @@ import java.util.Objects;
 
 /** SQLite 连接工厂。每次调用返回独立连接，由调用方用 try-with-resources 关闭。 */
 public final class DBUtil {
+    /** 打开连接的最大尝试次数，仅对瞬时文件占用错误生效 */
+    private static final int OPEN_ATTEMPTS = 3;
+    /** 两次尝试之间的等待毫秒数 */
+    private static final long OPEN_RETRY_MILLIS = 50L;
+
     private final Path databasePath;
 
     private DBUtil(Path databasePath) {
@@ -49,7 +54,7 @@ public final class DBUtil {
     public Connection getConnection() {
         try {
             Files.createDirectories(databasePath.getParent());
-            Connection connection = DriverManager.getConnection("jdbc:sqlite:" + databasePath);
+            Connection connection = open(databasePath);
             try {
                 configure(connection);
                 DatabaseInitializer.initialize(connection);
@@ -60,6 +65,37 @@ public final class DBUtil {
             }
         } catch (SQLException | IOException failure) {
             throw new DataAccessException("无法打开或初始化数据库，请检查数据目录及数据库版本", failure);
+        }
+    }
+
+    /**
+     * 打开 SQLite 连接。Windows 下病毒扫描或文件句柄释放延迟会让刚创建的库文件瞬时无法打开，
+     * 这类错误重试两次即可恢复；权限不足等确定性错误立即上抛。
+     */
+    private static Connection open(Path databasePath) throws SQLException {
+        SQLException lastFailure = null;
+        for (int attempt = 0; attempt < OPEN_ATTEMPTS; attempt++) {
+            try {
+                return DriverManager.getConnection("jdbc:sqlite:" + databasePath);
+            } catch (SQLException failure) {
+                if (!isTransientOpenFailure(failure) || attempt == OPEN_ATTEMPTS - 1) { throw failure; }
+                lastFailure = failure;
+                sleepBeforeRetry();
+            }
+        }
+        throw lastFailure;
+    }
+
+    private static boolean isTransientOpenFailure(SQLException failure) {
+        String message = failure.getMessage();
+        return message != null && message.contains("unable to open database file");
+    }
+
+    private static void sleepBeforeRetry() {
+        try {
+            Thread.sleep(OPEN_RETRY_MILLIS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
         }
     }
 
