@@ -46,6 +46,17 @@ public final class Guards {
     }
 
     /**
+     * 要求整数值落在闭区间内；抽取自各 Service 重复的"上下界比较 + 抛校验异常"。
+     * @param value 待校验值 @param min 下界（含） @param max 上界（含） @param field 字段名
+     * @throws ValidationException 越界
+     */
+    public static void requireRange(int value, int min, int max, String field) {
+        if (value < min || value > max) {
+            throw new ValidationException(field, ErrorCode.VALIDATION_ERROR);
+        }
+    }
+
+    /**
      * 要求调用方已登录；快照为空视为无权限，不向上层泄漏具体原因。
      * @param operator 会话快照，可为 null
      * @throws BusinessException 未登录

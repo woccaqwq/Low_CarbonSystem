@@ -15,23 +15,21 @@ import com.campus.recycle.exception.ErrorCode;
 import com.campus.recycle.service.AdminService;
 import com.campus.recycle.service.support.AuditLog;
 import com.campus.recycle.service.support.Guards;
+import com.campus.recycle.service.support.Limits;
 import com.campus.recycle.service.support.LogAction;
 import com.campus.recycle.util.DBUtil;
-import java.sql.Connection;
 import java.util.List;
 import java.util.Objects;
 
-/** 管理员业务实现：角色在事务内复核，不信任界面快照；下架原因写入操作日志。 */
+/**
+ * 管理员业务实现：三个用例共用 {@link AdminGuard} 的"门面守卫 → 事务 → 事务内复核"骨架，
+ * 类内只保留各自的业务判断，不再重复书写权限检查与事务样板。
+ */
 public final class AdminServiceImpl implements AdminService {
-    private static final int REASON_MAX_CODE_POINTS = 200;
-    private static final int LOG_LIMIT_MIN = 1;
-    private static final int LOG_LIMIT_MAX = 1000;
-
     private final ItemDao items;
     private final UserDao users;
     private final OperationLogDao logs;
-    private final TxSupport tx;
-    private final AdminVerifier verifier;
+    private final AdminGuard adminGuard;
 
     /** 使用默认连接工厂与 DAO 构造。 */
     public AdminServiceImpl() {
@@ -46,18 +44,15 @@ public final class AdminServiceImpl implements AdminService {
         this.items = Objects.requireNonNull(items, "items");
         this.users = Objects.requireNonNull(users, "users");
         this.logs = Objects.requireNonNull(logs, "logs");
-        this.tx = new TxSupport(database);
-        this.verifier = new AdminVerifier(users);
+        this.adminGuard = new AdminGuard(new TxSupport(database), users);
     }
 
     @Override
     public void offlineIllegalItem(int itemId, String reason, SessionUser admin) throws BusinessException {
         Guards.requirePositive(itemId, "itemId");
         Guards.requireText(reason, "reason");
-        Guards.requireLength(reason, REASON_MAX_CODE_POINTS, "reason");
-        Guards.requireAdmin(admin);
-        tx.run(connection -> {
-            verifier.verify(connection, admin.getUserId());
+        Guards.requireLength(reason, Limits.TEXT_MAX_CODE_POINTS, "reason");
+        adminGuard.run(admin, connection -> {
             Item item = items.findById(connection, itemId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.ITEM_NOT_FOUND));
             if (item.getStatus() == ItemStatus.FLOWED) {
@@ -77,8 +72,7 @@ public final class AdminServiceImpl implements AdminService {
         if (userId == admin.getUserId()) {
             throw new BusinessException(ErrorCode.PERMISSION_DENIED);
         }
-        tx.run(connection -> {
-            verifier.verify(connection, admin.getUserId());
+        adminGuard.run(admin, connection -> {
             User target = users.findById(connection, userId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND_BY_ID));
             if (target.getRole() == Role.ADMIN) {
@@ -93,25 +87,14 @@ public final class AdminServiceImpl implements AdminService {
 
     @Override
     public List<OperationLog> recentLogs(int limit, SessionUser admin) throws BusinessException {
-        requireLogLimit(limit);
-        Guards.requireAdmin(admin);
-        return tx.call(connection -> {
-            verifier.verify(connection, admin.getUserId());
-            return logs.findRecent(connection, limit);
-        });
+        Guards.requireRange(limit, Limits.LOG_LIMIT_MIN, Limits.LOG_LIMIT_MAX, "limit");
+        return adminGuard.call(admin, connection -> logs.findRecent(connection, limit));
     }
 
     @Override
     @Deprecated(forRemoval = true)
     public List<OperationLog> recentLogs(int limit) throws BusinessException {
-        requireLogLimit(limit);
+        Guards.requireRange(limit, Limits.LOG_LIMIT_MIN, Limits.LOG_LIMIT_MAX, "limit");
         return logs.findRecent(limit);
     }
-
-    private static void requireLogLimit(int limit) {
-        if (limit < LOG_LIMIT_MIN || limit > LOG_LIMIT_MAX) {
-            throw new com.campus.recycle.exception.ValidationException("limit", ErrorCode.VALIDATION_ERROR);
-        }
-    }
-
 }
