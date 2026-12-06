@@ -1,5 +1,6 @@
 package com.campus.recycle.service.impl;
 
+import com.campus.recycle.entity.StatCounts;
 import com.campus.recycle.entity.StatOverview;
 import com.campus.recycle.entity.StatReport;
 import java.math.BigDecimal;
@@ -41,7 +42,18 @@ final class StatReportCsv {
         rows.add(List.of("平均信用分", round2(overview.getAverageCreditScore()), "当前快照"));
         rows.add(List.of("每件减排系数(kg)", report.getCo2PerItemKg(), "系统配置"));
         rows.add(List.of("减排估算(kg)", report.getCo2SavedKg(), "已流转物品数 × 系数"));
+        report.getCategories().forEach(category -> appendCounts(rows, "分类：" + category.getCategoryName(), category.getCounts()));
+        report.getMonths().forEach(month -> appendCounts(rows, "月份：" + month.getMonth(), month.getCounts()));
         return rows;
+    }
+
+    private static void appendCounts(List<List<?>> rows, String group, StatCounts counts) {
+        rows.add(List.of("在架物品数", counts.getOnSaleItemCount(), group));
+        rows.add(List.of("下架物品数", counts.getOffShelfItemCount(), group));
+        rows.add(List.of("已流转物品数", counts.getFlowedItemCount(), group));
+        rows.add(List.of("待确认意向数", counts.getPendingFlowCount(), group));
+        rows.add(List.of("成交记录数", counts.getDealFlowCount(), group));
+        rows.add(List.of("取消记录数", counts.getCancelledFlowCount(), group));
     }
 
     /** 保留两位小数，避免 CSV 出现浮点尾差。 */
