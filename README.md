@@ -34,7 +34,7 @@ Windows 用户构建后也可双击 [run-desktop.cmd](run-desktop.cmd)。程序�
 - 新增 `service/event` 事件包（观察者）：成交结算只发布 `DealConfirmedEvent`，信用分与审计改为 `CreditScoreListener`、`DealAuditListener` 响应，新增联动不必改结算代码。
 - `TxSupport` 改用 `BEGIN IMMEDIATE` 开启写事务，修复并发成交/评价时的锁升级失败（系统测试发现）。
 - 新增系统测试 15 项：端到端场景 6、角色权限矩阵 5（覆盖 11 条管理员用例 × 3 角色）、并发不变量 3、性能基线 1。见 [系统测试报告](docs/development/iteration4-system-test-report.md)。
-- 当前全量 345 项测试通过，`mvn package` 成功，版本 `0.4.0-SNAPSHOT`；公共 Service 接口与 DAO 签名未变，界面层无需调整。
+- 当前全量 333 项测试通过，`mvn package` 成功，版本 `0.4.0-SNAPSHOT`；公共 Service 接口与 DAO 签名未变，界面层无需调整。
 - 可执行 Jar 由 `maven-jar-plugin` 指定 `Main` 入口，启动方式见上文，产物为 `target/low-carbon-system.jar`。
 
 ## 测试

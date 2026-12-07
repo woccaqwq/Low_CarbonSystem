@@ -1,8 +1,8 @@
 # 成员二迭代四系统测试报告
 
 编写人：刘高杰（成员 2，业务逻辑与测试负责人）
-测试日期：2026-12-06
-被测版本：`low-carbon-system-0.4.0-SNAPSHOT`（分支 `feature/iteration4-refactor`）
+测试日期：2026-12-06；2026-12-07 合并成员三界面代码后复测
+被测版本：`0.4.0-SNAPSHOT`（分支 `feature/iteration4-refactor`，产物 `target/low-carbon-system.jar`）
 
 ## 1. 测试目标
 
@@ -37,8 +37,9 @@
 | 数据层验收 | `acceptance` | 3 | 跨 DAO 提交、回滚、万条检索 |
 | 业务层单元测试 | `service` | 24 | 成员二迭代二交付，六大 Service 规则 |
 | 跨层集成测试 | `integration` | 15 | 成员二迭代三交付，闭环、隔离、事务原子性 |
+| 桌面交互测试 | `ui` | 3 | 成员三交付，窗口流程与日期解析 |
 | **系统测试（本轮新增）** | **`system`** | **14 + 1** | 端到端场景、权限矩阵、并发不变量；1 项性能基线按标签单独执行 |
-| 合计（默认测试集） | — | **330** | 性能用例默认排除 |
+| 合计（默认测试集） | — | **333** | 性能用例默认排除 |
 
 ## 4. 本轮新增用例明细
 
@@ -93,26 +94,26 @@
 
 ```
 mvn -B package
-Tests run: 330, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 333, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
-jar: target/low-carbon-system-0.4.0-SNAPSHOT.jar
+jar: target/low-carbon-system.jar
 ```
 
 性能用例单独执行：`mvn test -Dtest=PerformanceBaselineTest -Dexcluded.groups=none` → 1 项通过。
 
 | 检查项 | 结果 |
 | --- | --- |
-| 默认测试集 | 330 项通过，失败 0、错误 0、跳过 0 |
+| 默认测试集 | 333 项通过，失败 0、错误 0、跳过 0 |
 | 性能基线 | 1 项通过，全部指标低于阈值一个数量级以上 |
 | 打包 | BUILD SUCCESS，产出 0.4.0-SNAPSHOT jar |
-| 回归 | 迭代三的 316 项用例在重构后全部保持通过，无行为变化 |
+| 回归 | 迭代三的 316 项与成员三的 3 项界面用例在重构后全部保持通过，无行为变化 |
 
 ## 6. 缺陷记录
 
 | 编号 | 阶段 | 现象 | 根因 | 处理与验证 |
 | --- | --- | --- | --- | --- |
 | D1 | 迭代三 | `DBUtilTest#initializesOnlyOnceWhenThreadsOpenSameFile` 偶发 `SQLITE_CANTOPEN` | Windows 下文件句柄/杀毒瞬时占用 | `DBUtil` 打开步骤仅对该错误重试 2 次，确定性错误仍立即上抛；迭代三已修复并保持通过 |
-| D2 | 迭代四 | 并发确认成交/评价时随机抛 `DataAccessException`（数据库被占用） | `TxSupport` 使用 JDBC 默认延迟事务，业务"先读后写"时多连接同时升级写锁，SQLite 直接返回 `SQLITE_BUSY` 且不进入 `busy_timeout` 等待 | 改为显式 `BEGIN IMMEDIATE` 取得写锁；并发三例由失败转为稳定通过，全量 330 项无回归 |
+| D2 | 迭代四 | 并发确认成交/评价时随机抛 `DataAccessException`（数据库被占用） | `TxSupport` 使用 JDBC 默认延迟事务，业务"先读后写"时多连接同时升级写锁，SQLite 直接返回 `SQLITE_BUSY` 且不进入 `busy_timeout` 等待 | 改为显式 `BEGIN IMMEDIATE` 取得写锁；并发三例由失败转为稳定通过，全量 333 项无回归 |
 
 D2 是本轮系统测试**发现并修复**的真实缺陷：单元测试与串行集成测试都不会触发，只有并发用例才能暴露。
 

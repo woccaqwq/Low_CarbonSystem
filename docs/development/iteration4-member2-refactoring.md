@@ -12,7 +12,7 @@
 2. 函数级与类级重构：消除重复骨架、魔法值、内联全限定名、未使用字段、损坏格式与重复查询（第 3、4 节）。
 3. 设计模式落地与复用优化：新增观察者（领域事件）解耦成交结算，统一装配点消除散弹式修改（第 5 节）。
 4. 系统测试：端到端场景、权限矩阵、并发不变量、性能基线四类新增用例，形成测试报告（另见 `iteration4-system-test-report.md`）。
-5. 回归验证与指标复核：全量 330 项测试通过，打包成功（第 6 节）。
+5. 回归验证与指标复核：全量 333 项测试通过，打包成功（第 6 节）。
 
 未在本轮承担：GUI 本体、可执行 Jar 的 Main-Class 与部署说明（成员三）、DAO 与表结构变更（成员一）。
 
@@ -133,13 +133,13 @@ try (Connection connection = database.getConnection()) {
 - **公共接口**：`service` 包下 7 个接口未删除任何方法；`pageUsers(String,int,int)` 与 `recentLogs(int)` 仍保留并标注 `@Deprecated(forRemoval = true)`。
 - **数据层**：未修改任何 DAO 接口签名、SQL 脚本与表结构；`DBUtil` 仅保留迭代三的瞬时占用重试。
 - **GUI 接入**：`ApplicationFacade` 方法签名未变，成员三现有调用无需调整。
-- **测试**：`mvn -B package` → **330 项测试全部通过**（成员一 301 + 成员二迭代三 15 + 迭代四系统测试 14），产出 `low-carbon-system-0.4.0-SNAPSHOT.jar`。
+- **测试**：`mvn -B package` → **333 项测试全部通过**（成员一数据层与公共工具 277 + 迭代二业务层 24 + 迭代三集成 15 + 成员三界面 3 + 迭代四系统测试 14），产出 `target/low-carbon-system.jar`。
 - **性能用例**：默认不进入常规测试集（`excludedGroups=performance`），需要出数据时执行
   `mvn test -Dtest=PerformanceBaselineTest -Dexcluded.groups=none`。
 
 ## 7. 遗留与协作事项
 
-1. **可执行 Jar**：当前 `maven-jar-plugin` 未配置 `Main-Class`，产物是普通 jar。双击运行需要成员三的 GUI 入口类就位后再加 manifest 或 shade 插件，成员二不在本轮越界修改构建配置。
+1. **可执行 Jar**：已由成员三在迭代三交付中解决——`maven-shade-plugin` 指定 `Main-Class: com.campus.recycle.Main`，`finalName` 为 `low-carbon-system`，产物 `target/low-carbon-system.jar` 可直接 `java -jar` 运行。合并时与本轮版本号变更一并保留。
 2. **`TxSupport` 写事务串行化**：极端并发下读请求会等待写事务提交。桌面单机使用无感；若后续改为多用户服务端，应换 WAL + 读写分离而不是继续加大串行范围。
 3. **性能基线环境**：5000 条物品、单机冷启动，数据见测试报告第 5 节；不作为跨机器比较依据，只用于回归时识别数量级退化。
 4. **`DatabaseInitializer` 的 32 行长方法**：属成员一数据层，本轮按约定未改动，已记录在坏味道清单中供其参考。
