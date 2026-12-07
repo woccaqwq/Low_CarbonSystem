@@ -24,6 +24,7 @@ Windows 用户构建后也可双击 [run-desktop.cmd](run-desktop.cmd)。程序�
 | 七类服务、应用门面与跨层测试 | [成员二迭代三交付说明](docs/development/iteration3-member2-completion.md) |
 | 十个数据访问接口与实体字段 | [DAO 方法清单](docs/design/iteration34/dao-api.md)、[实体字段](docs/design/iteration34/entity-fields.md) |
 | 可执行 JAR、演示步骤与测试记录 | [成员三交付说明](docs/development/iteration34-member3-delivery.md) |
+| 九章完整报告（概述、需求、UML、模块化、数据库、关键技术、设计模式、重构、测试） | [课程设计报告](文本文档/06_课程设计报告.docx)、[源文本](docs/development/course-design-report.md) |
 
 ## 迭代四 重构、系统测试与交付（成员二）
 
