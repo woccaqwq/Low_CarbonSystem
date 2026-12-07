@@ -16,13 +16,13 @@ import com.campus.recycle.entity.SessionUser;
 import com.campus.recycle.entity.enums.ItemStatus;
 import com.campus.recycle.exception.BusinessException;
 import com.campus.recycle.exception.ErrorCode;
-import com.campus.recycle.exception.ValidationException;
 import com.campus.recycle.service.ItemService;
 import com.campus.recycle.service.support.AuditLog;
 import com.campus.recycle.service.support.Guards;
 import com.campus.recycle.service.support.LogAction;
 import com.campus.recycle.util.DBUtil;
 import java.sql.Connection;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -138,7 +138,7 @@ public final class ItemServiceImpl implements ItemService {
     public PageResult<Favorite> listFavorites(int userId, int pageNo, int pageSize) {
         PageSpec spec = PageSpec.normalize(pageNo, pageSize);
         if (userId <= 0) {
-            return new PageResult<>(java.util.List.of(), 0, spec.getPageNo(), spec.getPageSize());
+            return new PageResult<>(List.of(), 0, spec.getPageNo(), spec.getPageSize());
         }
         return favorites.findByUser(userId, spec.getPageNo(), spec.getPageSize());
     }
@@ -165,7 +165,7 @@ public final class ItemServiceImpl implements ItemService {
     }
 
     private Item requireItem(Connection connection, int itemId) {
-        if (itemId <= 0) { throw new ValidationException("itemId", ErrorCode.VALIDATION_ERROR); }
+        Guards.requirePositive(itemId, "itemId");
         return items.findById(connection, itemId).orElseThrow(() -> new BusinessException(ErrorCode.ITEM_NOT_FOUND));
     }
 

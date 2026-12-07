@@ -19,6 +19,7 @@ import com.campus.recycle.exception.ErrorCode;
 import com.campus.recycle.exception.ValidationException;
 import com.campus.recycle.service.StatService;
 import com.campus.recycle.service.support.Guards;
+import com.campus.recycle.service.support.Limits;
 import com.campus.recycle.util.CsvExporter;
 import com.campus.recycle.util.DBUtil;
 import java.io.IOException;
@@ -36,15 +37,13 @@ import java.util.Objects;
  */
 public final class StatServiceImpl implements StatService {
     private static final String CO2_KEY = "stat.co2.per_item_kg";
-    private static final int RANK_MIN = 1;
-    private static final int RANK_MAX = 50;
 
     private final StatDao stats;
     private final SysConfigDao configs;
     private final CsvExporter exporter;
     private final ActivityRankDao rankings;
     private final TxSupport tx;
-    private final AdminVerifier verifier;
+    private final AdminGuard adminGuard;
 
     /** 使用默认连接工厂与 DAO 构造。 */
     public StatServiceImpl() {
@@ -71,7 +70,7 @@ public final class StatServiceImpl implements StatService {
         this.exporter = Objects.requireNonNull(exporter, "exporter");
         this.rankings = Objects.requireNonNull(rankings, "rankings");
         this.tx = new TxSupport(database);
-        this.verifier = new AdminVerifier(users);
+        this.adminGuard = new AdminGuard(tx, users);
     }
 
     @Override
@@ -127,17 +126,12 @@ public final class StatServiceImpl implements StatService {
 
     @Override
     public List<ActiveUserStat> topActiveUsers(int limit, SessionUser admin) throws BusinessException {
-        if (limit < RANK_MIN || limit > RANK_MAX) {
-            throw new ValidationException("limit", ErrorCode.VALIDATION_ERROR);
-        }
-        Guards.requireAdmin(admin);
-        return tx.call(connection -> {
-            verifier.verify(connection, admin.getUserId());
-            return rankings.findTopActive(connection, limit);
-        });
+        Guards.requireRange(limit, Limits.RANK_MIN, Limits.RANK_MAX, "limit");
+        return adminGuard.call(admin, connection -> rankings.findTopActive(connection, limit));
     }
 
-    private double readCoefficient(Connection connection) {        return configs.findByKey(connection, CO2_KEY)
+    private double readCoefficient(Connection connection) {
+        return configs.findByKey(connection, CO2_KEY)
                 .map(row -> parseCoefficient(row.getConfigValue()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.CONFIG_INVALID));
     }

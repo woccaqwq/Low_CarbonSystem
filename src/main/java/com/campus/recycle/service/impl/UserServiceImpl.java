@@ -36,13 +36,12 @@ public final class UserServiceImpl implements UserService {
     private static final int PASSWORD_MAX_LENGTH = 20;
     private static final int NICKNAME_MAX_CODE_POINTS = 30;
 
-    private final DBUtil database;
     private final UserDao users;
     private final OperationLogDao logs;
     private final PasswordUtil passwords;
     private final TxSupport tx;
     private final Map<String, FailRecord> failures = new ConcurrentHashMap<>();
-    private final AdminVerifier verifier;
+    private final AdminGuard adminGuard;
 
     /** 使用默认连接工厂与 DAO 构造。 */
     public UserServiceImpl() {
@@ -54,12 +53,11 @@ public final class UserServiceImpl implements UserService {
      * @param database 连接工厂 @param users 用户 DAO @param logs 日志 DAO @param passwords 口令工具
      */
     public UserServiceImpl(DBUtil database, UserDao users, OperationLogDao logs, PasswordUtil passwords) {
-        this.database = Objects.requireNonNull(database, "database");
         this.users = Objects.requireNonNull(users, "users");
         this.logs = Objects.requireNonNull(logs, "logs");
         this.passwords = Objects.requireNonNull(passwords, "passwords");
-        this.tx = new TxSupport(database);
-        this.verifier = new AdminVerifier(users);
+        this.tx = new TxSupport(Objects.requireNonNull(database, "database"));
+        this.adminGuard = new AdminGuard(tx, users);
     }
 
     @Override
@@ -154,12 +152,9 @@ public final class UserServiceImpl implements UserService {
     @Override
     public PageResult<User> pageUsers(String keyword, int pageNo, int pageSize, SessionUser admin)
             throws BusinessException {
-        Guards.requireAdmin(admin);
         PageSpec spec = PageSpec.normalize(pageNo, pageSize);
-        return tx.call(connection -> {
-            verifier.verify(connection, admin.getUserId());
-            return users.findByPage(connection, keyword, spec.getPageNo(), spec.getPageSize());
-        });
+        return adminGuard.call(admin,
+                connection -> users.findByPage(connection, keyword, spec.getPageNo(), spec.getPageSize()));
     }
 
     @Override

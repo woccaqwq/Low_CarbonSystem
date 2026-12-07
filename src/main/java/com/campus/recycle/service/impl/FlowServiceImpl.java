@@ -12,8 +12,12 @@ import com.campus.recycle.entity.enums.ItemStatus;
 import com.campus.recycle.exception.BusinessException;
 import com.campus.recycle.exception.ErrorCode;
 import com.campus.recycle.service.FlowService;
+import com.campus.recycle.service.event.CreditScoreListener;
+import com.campus.recycle.service.event.DealAuditListener;
+import com.campus.recycle.service.event.SyncDealEventPublisher;
 import com.campus.recycle.service.support.AuditLog;
 import com.campus.recycle.service.support.Guards;
+import com.campus.recycle.service.support.Limits;
 import com.campus.recycle.service.support.LogAction;
 import com.campus.recycle.util.DBUtil;
 import java.sql.Connection;
@@ -26,9 +30,6 @@ import java.util.Objects;
  * 全部写入仍在同一连接、同一事务内完成。
  */
 public final class FlowServiceImpl implements FlowService {
-    private static final int REMARK_MAX_CODE_POINTS = 500;
-    private static final int REASON_MAX_CODE_POINTS = 200;
-
     private final TxSupport tx;
     private final FlowRecordDao flows;
     private final ItemDao items;
@@ -42,7 +43,9 @@ public final class FlowServiceImpl implements FlowService {
     }
 
     /**
-     * 注入依赖，便于测试使用独立数据库。
+     * 注入依赖，便于测试使用独立数据库；成交联动监听器在此按依赖装配。
+     * @param database 连接工厂 @param flows 流转 DAO @param items 物品 DAO
+     * @param users 用户 DAO @param logs 日志 DAO
      */
     public FlowServiceImpl(DBUtil database, FlowRecordDao flows, ItemDao items,
                            UserDao users, OperationLogDao logs) {
@@ -51,14 +54,17 @@ public final class FlowServiceImpl implements FlowService {
         this.items = Objects.requireNonNull(items, "items");
         this.logs = Objects.requireNonNull(logs, "logs");
         this.tx = new TxSupport(database);
-        this.settlement = new DealSettlement(flows, items, users, logs);
+        this.settlement = new DealSettlement(flows, items,
+                new SyncDealEventPublisher(List.of(
+                        new CreditScoreListener(users),
+                        new DealAuditListener(logs))));
     }
 
     @Override
     public int requestFlow(int itemId, int buyerId, String remark) throws BusinessException {
         Guards.requirePositive(itemId, "itemId");
         Guards.requirePositive(buyerId, "buyerId");
-        Guards.requireLength(remark, REMARK_MAX_CODE_POINTS, "remark");
+        Guards.requireLength(remark, Limits.REMARK_MAX_CODE_POINTS, "remark");
         return tx.call(connection -> {
             Item item = requireOpenItem(connection, itemId, buyerId);
             if (flows.existsPending(connection, itemId, buyerId)) {
@@ -86,7 +92,7 @@ public final class FlowServiceImpl implements FlowService {
         Guards.requirePositive(flowId, "flowId");
         Guards.requirePositive(operatorId, "operatorId");
         Guards.requireText(reason, "reason");
-        Guards.requireLength(reason, REASON_MAX_CODE_POINTS, "reason");
+        Guards.requireLength(reason, Limits.TEXT_MAX_CODE_POINTS, "reason");
         tx.run(connection -> {
             FlowRecord record = requireFlow(connection, flowId);
             boolean participant = record.getSellerId() == operatorId || record.getBuyerId() == operatorId;
@@ -99,7 +105,8 @@ public final class FlowServiceImpl implements FlowService {
             Guards.requireUpdated(flows.cancel(connection, flowId, reason), "取消流转");
             logs.insert(connection, AuditLog.of(operatorId, LogAction.FLOW_CANCEL,
                     AuditLog.reference("取消流转编号", flowId)));
-            return null;        });
+            return null;
+        });
     }
 
     @Override

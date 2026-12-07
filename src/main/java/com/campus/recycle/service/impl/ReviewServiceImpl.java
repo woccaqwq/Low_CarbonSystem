@@ -12,6 +12,7 @@ import com.campus.recycle.exception.ErrorCode;
 import com.campus.recycle.service.ReviewService;
 import com.campus.recycle.service.support.AuditLog;
 import com.campus.recycle.service.support.Guards;
+import com.campus.recycle.service.support.Limits;
 import com.campus.recycle.service.support.LogAction;
 import com.campus.recycle.strategy.CreditPolicy;
 import com.campus.recycle.strategy.StarCreditPolicy;
@@ -25,10 +26,6 @@ import java.util.Objects;
  * 接收人由流转记录推导，不接受界面指定；每条评价只调整接收人信用。
  */
 public final class ReviewServiceImpl implements ReviewService {
-    private static final int SCORE_MIN = 1;
-    private static final int SCORE_MAX = 5;
-    private static final int CONTENT_MAX_CODE_POINTS = 200;
-
     private final TxSupport tx;
     private final ReviewDao reviews;
     private final UserDao users;
@@ -70,8 +67,8 @@ public final class ReviewServiceImpl implements ReviewService {
     public void submitReview(int flowId, int fromUserId, int score, String content) throws BusinessException {
         Guards.requirePositive(flowId, "flowId");
         Guards.requirePositive(fromUserId, "fromUserId");
-        requireValidScore(score);
-        Guards.requireLength(content, CONTENT_MAX_CODE_POINTS, "content");
+        Guards.requireRange(score, Limits.SCORE_MIN, Limits.SCORE_MAX, "score");
+        Guards.requireLength(content, Limits.TEXT_MAX_CODE_POINTS, "content");
         tx.run(connection -> {
             FlowRecord record = eligibility.eligibleFlow(connection, flowId, fromUserId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.REVIEW_NOT_ALLOWED));
@@ -105,13 +102,6 @@ public final class ReviewServiceImpl implements ReviewService {
         int delta = creditPolicy.deltaFor(score);
         if (delta != 0) {
             Guards.requireUpdated(users.updateCreditScore(connection, toUserId, delta), "评价信用更新");
-        }
-    }
-
-    private static void requireValidScore(int score) {
-        if (score < SCORE_MIN || score > SCORE_MAX) {
-            throw new com.campus.recycle.exception.ValidationException("score",
-                    ErrorCode.VALIDATION_ERROR);
         }
     }
 }
