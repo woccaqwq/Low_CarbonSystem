@@ -30,3 +30,16 @@ Connection 重载不管理外部连接生命周期；技术错误保留 DataAcce
 | 导出明细 | `exportReport` | 复用已生成的报表，三列表头沿用原格式，概览后追加分类和月度数据。 |
 
 服务签名与集成测试见[业务层交付说明](../../development/iteration3-member2-completion.md)。调用先后顺序与界面刷新方式见[桌面交互与应用集成](desktop-integration.md)。
+
+## 2026-12-14 本地交付增量
+
+保留已有调用签名。10 个 DAO 共 125 个声明，7 个服务接口共 39 个声明，计入重载及兼容入口。外部实现这些接口的项目或测试替身须同步实现新增方法。
+
+| 层次 | 新入口或增量 | 目的 |
+| --- | --- | --- |
+| ItemDao | `publishedRecently(Connection, int, String)` | 持有写事务后核对同一发布人近 60 秒的同名物品 |
+| StatDao | `activityYears(Connection, StatQuery)` | 汇总匹配物品和流转年份，补齐跨年月份 |
+| ActivityRankDao | `findTopActive(Connection, int, LocalDate, LocalDate)` | 在同一授权连接中查询日期范围排行 |
+| StatService | `buildPlatformReport(from, to, admin)`、`topActiveUsers(limit, from, to, admin)` | 事务中用 AdminGuard 复核权限。原无身份的 buildReport 仅供内部兼容 |
+| ApplicationFacade | `topActiveUsers(limit, from, to)` | 按当前账号执行，空日期保留累计排行。旧报表授权在登出、换号和角色变动时清空 |
+| StatReport | 新构造重载、`getSavingsPerItem()`、`getEstimatedSavings()` | 保留旧构造，未设折算系数时显式缺省 |

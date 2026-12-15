@@ -263,7 +263,7 @@
 
 [类型源](../../../src/main/java/com/campus/recycle/entity/StatReport.java)
 
-概览、分类、月份和减排系数取自同一读事务。累计排行单独查询。
+概览、分类、月份和两个系数取自同一事务。金额系数缺省时 getter 返回空 Optional，已配置则按已流转件数折算。排行另查，使用同一日期范围。
 
 | 字段 | Java 类型 | final |
 | --- | --- | --- |
@@ -274,3 +274,4 @@
 | months | List<MonthStat> | 是 |
 | co2PerItemKg | double | 是 |
 | co2SavedKg | double | 是 |
+| savingsPerItem | BigDecimal（可空） | 是 |
