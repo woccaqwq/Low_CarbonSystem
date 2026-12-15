@@ -38,7 +38,7 @@ class PerformanceBaselineTest extends SystemTestFixture {
         seedAdmin("admin11", "管理员癸");
         int categoryId = seedCategory("批量教材");
         int otherCategoryId = seedCategory("批量数码");
-        seedItems(sellerId, categoryId, otherCategoryId);
+        seedItems(sellerId, categoryId, otherCategoryId, DATASET_SIZE);
         assertEquals(DATASET_SIZE, countSql("SELECT COUNT(*) FROM item"));
 
         login("seller11");
@@ -75,11 +75,11 @@ class PerformanceBaselineTest extends SystemTestFixture {
     }
 
     /** 批量写入测试数据，模拟长期运行后的库规模。 */
-    private void seedItems(int sellerId, int categoryId, int otherCategoryId) {
+    private void seedItems(int sellerId, int categoryId, int otherCategoryId, int size) {
         try (Connection connection = database.getConnection();
              PreparedStatement insert = connection.prepareStatement(INSERT_ITEM)) {
             connection.setAutoCommit(false);
-            for (int index = 1; index <= DATASET_SIZE; index++) {
+            for (int index = 1; index <= size; index++) {
                 boolean other = index % 10 == 0;
                 insert.setInt(1, sellerId);
                 insert.setInt(2, other ? otherCategoryId : categoryId);
@@ -114,5 +114,34 @@ class PerformanceBaselineTest extends SystemTestFixture {
         } catch (IOException failure) {
             throw new AssertionError("性能数据写入失败", failure);
         }
+    }
+
+    @Test
+    @DisplayName("NFR-01 万条物品下关键词检索、分页与全平台报表")
+    void tenThousandItems() throws Throwable {
+        int seller = seedStudent("seller12", "发布人");
+        seedAdmin("admin12", "管理员");
+        seedItems(seller, seedCategory("教材"), seedCategory("数码"), 10000);
+        assertEquals(10000, countSql("SELECT COUNT(*) FROM item"));
+        login("seller12");
+        long queryNanos = System.nanoTime();
+        var first = facade.searchItems(ItemQuery.builder().keyword("教材").pageSize(20).build());
+        var deep = facade.searchItems(ItemQuery.builder().keyword("教材").pageNo(400).pageSize(20).build());
+        queryNanos = System.nanoTime() - queryNanos;
+        assertEquals(9000, first.getTotal());
+        assertEquals(20, deep.getItems().size());
+        assertTrue(deep.getItems().stream().allMatch(i -> i.getTitle().contains("教材")));
+        facade.logout();
+        login("admin12");
+        long reportNanos = System.nanoTime();
+        StatReport report = facade.platformReport(null, null);
+        reportNanos = System.nanoTime() - reportNanos;
+        assertEquals(10000, report.getOverview().getCounts().getItemCount());
+        assertEquals(10000, report.getMonths().stream().mapToLong(m -> m.getCounts().getItemCount()).sum());
+        appendRecord(List.of("物品 10000，关键词命中 9000，每页 20 条",
+                "关键词首页和第 400 页合计 " + queryNanos / 1e6 + " ms",
+                "全平台报表 " + reportNanos / 1e6 + " ms"));
+        assertTrue(queryNanos <= 1_000_000_000L);
+        assertTrue(reportNanos <= 2_000_000_000L);
     }
 }
