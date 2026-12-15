@@ -140,4 +140,10 @@ public final class StatDaoImpl extends BaseDao<StatCounts> implements StatDao {
             throw new SQLException("统计数量不合法", invalid);
         }
     }
+
+    @Override
+    public List<String> activityYears(Connection connection, StatQuery query) {
+        return onConnection(connection, current -> readRows(current, StatSql.activityYears(query),
+                result -> result.getString("y")));
+    }
 }

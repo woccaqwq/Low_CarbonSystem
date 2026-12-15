@@ -11,7 +11,7 @@ import java.util.List;
 /** 统计业务：同快照报表组装、CSV 导出与减碳估算。范围由会话身份决定，不信任界面参数。 */
 public interface StatService {
     /**
-     * 在单一读事务中组装报表；日期闭区间，跨年按月逐年合并。
+     * 兼容旧版内部调用，不包含身份校验。桌面端须调用 buildPlatformReport。
      * @param from 起始日期或 null @param to 结束日期或 null
      * @return 同一快照的不可变报表
      */
@@ -47,4 +47,10 @@ public interface StatService {
      * @throws BusinessException 非管理员或数量越界
      */
     List<ActiveUserStat> topActiveUsers(int limit, SessionUser admin) throws BusinessException;
+
+    /** 正式平台报表入口，事务内验证管理员身份。 */
+    StatReport buildPlatformReport(LocalDate from, LocalDate to, SessionUser admin);
+
+    /** 活跃排行按日期闭区间过滤，留空表示不限。 */
+    List<ActiveUserStat> topActiveUsers(int limit, LocalDate from, LocalDate to, SessionUser admin);
 }

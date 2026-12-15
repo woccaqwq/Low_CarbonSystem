@@ -42,6 +42,10 @@ final class StatReportCsv {
         rows.add(List.of("平均信用分", round2(overview.getAverageCreditScore()), "当前快照"));
         rows.add(List.of("每件减排系数(kg)", report.getCo2PerItemKg(), "系统配置"));
         rows.add(List.of("减排估算(kg)", report.getCo2SavedKg(), "已流转物品数 × 系数"));
+        report.getSavingsPerItem().ifPresentOrElse(rate -> {
+            rows.add(List.of("节约折算系数(元/件)", rate, "课程估算，口径待小组确认"));
+            rows.add(List.of("节约金额估算(元)", report.getEstimatedSavings().orElseThrow(), "已流转物品数 × 系数"));
+        }, () -> rows.add(List.of("节约金额估算(元)", "", "系数未配置，待小组确认")));
         report.getCategories().forEach(category -> appendCounts(rows, "分类：" + category.getCategoryName(), category.getCounts()));
         report.getMonths().forEach(month -> appendCounts(rows, "月份：" + month.getMonth(), month.getCounts()));
         return rows;

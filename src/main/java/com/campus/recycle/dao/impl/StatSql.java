@@ -41,6 +41,15 @@ final class StatSql {
         return new Sql(sql, combined(items, flows));
     }
 
+    static Sql activityYears(StatQuery query) {
+        Scope items = scope(query, false, null);
+        Scope flows = scope(query, true, null);
+        String sql = "SELECT substr(i.created_at,1,4) AS y FROM item i" + items.where()
+                + " UNION SELECT substr(" + FLOW_TIME + ",1,4) FROM flow_record f" + flows.where()
+                + " ORDER BY y";
+        return new Sql(sql, combined(items, flows));
+    }
+
     static Sql months(String year, StatQuery query) {
         checkYear(year);
         Scope items = scope(query, false, year);
