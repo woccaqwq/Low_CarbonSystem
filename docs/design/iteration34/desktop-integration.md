@@ -6,23 +6,27 @@
 
 ```mermaid
 flowchart TD
-    Main["Main 启动与数据库初始化"] --> Win["Desktop 登录、导航与任务调度"]
-    Win --> Items["ItemsPage 物品与收藏"]
-    Win --> Flow["FlowPage 流转与评价"]
-    Win --> Report["ReportPage 个人统计"]
-    Win --> Admin["AdminPage 后台管理"]
-    Admin --> Items
-    Admin --> Report
-    Win --> Facade["ApplicationFacade"]
-    Items --> Facade
-    Flow --> Facade
-    Report --> Facade
-    Admin --> Facade
-    Facade --> Session["SessionManager 会话"]
-    Facade --> Svc["用户、物品、流转、评价、统计、管理和分类服务"]
-    Svc --> Dao["DAO 与 SQLite"]
-    Facade -->|刷新账号| Dao
+    Main["Main"] --> Win["Desktop 与 Swing 页面"]
+    Main --> Log["RuntimeLog 与 AppLogger"]
+    Main --> Factory["ServiceComposition 装配服务"]
+    Win -->|SwingWorker| Facade["ApplicationFacade"]
+    Factory --> Bundle["ServiceBundle"]
+    Facade --> Bundle
+    Bundle --> Session["SessionManager"]
+    Bundle --> Svc["七类业务服务"]
+    Svc --> Guard["AdminGuard 与 AdminVerifier"]
+    Svc --> Tx["TxSupport"]
+    Guard --> Tx
+    Tx --> DAO["DAO 与 SQLite"]
+    Svc --> Settle["DealSettlement"]
+    Settle --> Publisher["SyncDealEventPublisher"]
+    Publisher --> Credit["CreditScoreListener"]
+    Publisher --> Audit["DealAuditListener"]
+    Credit --> DAO
+    Audit --> DAO
 ```
+
+上图同时展示装配关系与调用关系。启动时通过门面的默认工厂装配服务，窗口只访问门面。门面根据当前用户编号更新账号快照，管理操作在业务事务中再次核验身份。成交监听器与原结算共用连接，业务审计写入 SQLite，运行故障另写文件。
 
 [Desktop](../../../src/main/java/com/campus/recycle/ui/Desktop.java) 在事件分派线程读取输入，通过 `SwingWorker` 执行查询或写入。窗口一次处理一个后台任务。任务完成后，页面更新表格、恢复按钮并显示结果。F5 刷新当前页面，在大厅按 Ctrl+F 可直接输入关键词。
 
@@ -48,35 +52,52 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-    actor Seller as 发布人
     participant UI as FlowPage
     participant App as ApplicationFacade
     participant S as FlowServiceImpl
-    participant Settle as DealSettlement
+    participant D as DealSettlement
     participant DB as SQLite
-    Seller->>UI: 选择待确认意向并确认
-    UI->>App: confirmDeal(flowId)
-    App->>S: 传入流转编号与当前用户编号
-    S->>DB: 开启事务，读取流转记录
-    S->>Settle: 使用同一连接结算
-    Settle->>DB: 核对发布人、意向状态及物品状态
-    alt 校验和写入均成功
-        Settle->>DB: 意向成交，物品已流转，取消其余待确认意向
-        Settle->>DB: 更新双方信用，分别写入成交日志
-        S->>DB: 提交事务
-        S-->>App: 成交完成
-        App-->>UI: 返回成功
-        UI->>App: 刷新信用、流转记录与评价
-    else 校验或任一步写入失败
-        S->>DB: 回滚本次事务
-        S-->>App: 返回异常
-        App-->>UI: 显示失败原因
+    UI->>App: 发布人确认意向
+    App->>S: confirmDeal 流转编号与当前账号
+    S->>DB: 开启写事务并检查账号和流转
+    S->>D: settle 传入同一连接
+    D->>DB: 核对持有人和状态，更新物品与意向
+    D->>DB: 取消其他待确认意向
+    D->>D: 同步发布成交事件，详见下图
+    alt 结算与监听全部成功
+        D-->>S: 完成
+        S->>DB: 提交
+        S-->>App: 成功
+        App-->>UI: 刷新信用和记录
+    else 任一步骤失败
+        S->>DB: 回滚
+        S-->>App: 异常
+        App-->>UI: 显示错误提示
     end
+```
+
+### 同一事务中的成交事件
+
+```mermaid
+sequenceDiagram
+    participant D as DealSettlement
+    participant E as SyncDealEventPublisher
+    participant C as CreditScoreListener
+    participant A as DealAuditListener
+    participant DB as SQLite
+    D->>E: 发布 DealConfirmedEvent 和当前连接
+    E->>C: 通知双方成交
+    C->>DB: 双方信用各加一分，检查更新行数
+    C-->>E: 返回
+    E->>A: 通知写入业务审计
+    A->>DB: 写入双方成交记录
+    A-->>E: 返回
+    E-->>D: 返回或向上抛出异常
 ```
 
 [成交结算](../../../src/main/java/com/campus/recycle/service/impl/DealSettlement.java)要求选中的意向、物品和双方信用各更新一行。若只有一位同学发起意向，其他待确认记录为零，仍可正常成交。[一致性测试](../../../src/test/java/com/campus/recycle/integration/DealConsistencyIntegrationTest.java)通过模拟日志写入失败，检查流转状态、物品状态、信用分和日志是否一起回滚。
 
-取消意向时，弹窗把原因标为“选填”，[流转服务](../../../src/main/java/com/campus/recycle/service/impl/FlowServiceImpl.java)要求非空。实际操作时请填写 1 至 200 字的取消原因。发起意向的留言可以留空，桌面端限制为 200 字，服务接口上限为 500 字。
+取消原因必填。界面和业务层共用 `Limits.TEXT_MAX_CODE_POINTS`，要求非空白且最多 200 个 Unicode 码点。校验失败保留输入，记录仍为待确认。发起意向的留言可以留空，桌面端限制为 200 字，服务接口上限为 500 字。
 
 ## 报表与导出
 
@@ -84,15 +105,19 @@ sequenceDiagram
 
 | 日期输入 | 概览与分类 | 月度明细 |
 | --- | --- | --- |
-| 两端留空 | 全部记录 | 当前年份的 12 个月 |
-| 只填一端 | 从起始日算起，或截至结束日 | 已填日期所在年份的 12 个月 |
-| 两端都填 | 包含起止两天 | 按起止年份逐年列出，范围外月份计数为零 |
+| 两端留空 | 全部记录 | 每个有数据年份的 12 个月，无数据时展示当年 |
+| 只填一端 | 从起始日算起，或截至结束日 | 范围内有数据的年份，无数据时展示边界所在年 |
+| 两端都填 | 包含起止两天 | 年份相差不超过 100 时逐年补齐，范围外月份计零。跨度更大时只取有数据年份，空结果回退起始年 |
 
-平台页的“活跃用户”展示累计前 20 名，只统计启用的学生账号。活跃度等于成交参与次数乘以 2 加发布数。日期筛选作用于报表，排行保持累计口径。
+平台页的“活跃用户”展示所选时段前 20 名，只统计启用的学生账号。活跃度等于成交参与次数乘以 2 加发布数。成交按完成时间，缺失时取创建时间，发布按创建时间。排行与报表分两次授权查询，共用日期条件，未填日期时保留累计排行。
 
-[CSV 行映射](../../../src/main/java/com/campus/recycle/service/impl/StatReportCsv.java)沿用“统计项、数值、说明”三列。概览后按分类和月份分别追加在架、下架、已流转、待确认、成交和取消六项计数。分析月度成交时，筛选“统计项”为“成交记录数”且“说明”以“月份：”开头的行。累计排行由另一次查询生成，导出文件只包含报表数据。
+[CSV 行映射](../../../src/main/java/com/campus/recycle/service/impl/StatReportCsv.java)沿用“统计项、数值、说明”三列。概览后按分类和月份分别追加在架、下架、已流转、待确认、成交和取消六项计数。分析月度成交时，筛选“统计项”为“成交记录数”且“说明”以“月份：”开头的行。排行由另一次查询生成，导出文件只包含报表数据。
+
+金额按已流转物品数乘以 `stat.savings.per_item_yuan` 估算。未配置时界面提示待确认，CSV 金额留空。折算仅用于课程演示，未经经济或碳核算验证。修改日期需重新生成，导出绑定当前会话与报表对象。重新登录即使使用原账号也须重建报表。
 
 ## 版本对应关系
+
+2026-12-14 本地交付修改基于 `865b0e4`。详见[交付复测](../../final/testing.md)和[接口清单](interface-changes.md)。
 
 2026 年 12 月 7 日比对的 [GitHub 主线提交](https://github.com/woccaqwq/Low_CarbonSystem/commit/80dbbe306b8b78423c2a4f58e396260852dbf318)包含数据库 V2、七类业务服务、应用门面和跨层集成测试。成员三在这一版本上接入桌面页面与窗口测试，扩展 CSV 明细，并补充可执行 JAR 配置与 Windows 启动脚本。
 
