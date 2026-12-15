@@ -1,10 +1,10 @@
 package com.campus.recycle.ui;
 
 import com.campus.recycle.entity.*;
-import javax.swing.*;
 import java.awt.BorderLayout;
 import java.util.List;
 import java.util.Objects;
+import javax.swing.*;
 
 final class AdminPage extends JPanel {
     private final JTabbedPane tabs = new JTabbedPane();
@@ -115,8 +115,10 @@ final class AdminPage extends JPanel {
                 parent.addItem(new Ui.Choice<>(c.getName(), c.getCategoryId()));
                 if (entry != null && Objects.equals(c.getCategoryId(), entry.getParentId())) parent.setSelectedIndex(parent.getItemCount() - 1);
             }
-            if (!desktop.dialog(entry == null ? "新增分类" : "修改分类", Ui.form("名称", name, "父分类", parent, "排序号（0–9999）", sort))) return;
-            String label = Desktop.checkedText(name.getText(), true, 20, "分类名称");
+            String label = desktop.validatedDialog(entry == null ? "新增分类" : "修改分类",
+                    Ui.form("名称", name, "父分类", parent, "排序号（0–9999）", sort),
+                    () -> Desktop.checkedText(name.getText(), true, 20, "分类名称"));
+            if (label == null) return;
             Integer parentId = Ui.value(parent);
             int order = (int) sort.getValue();
             if (entry == null) desktop.run(() -> desktop.app().createCategory(label, parentId, order), ignored -> refresh());

@@ -2,11 +2,13 @@ package com.campus.recycle.ui;
 
 import com.campus.recycle.entity.*;
 import com.campus.recycle.entity.enums.*;
+import com.campus.recycle.exception.ValidationException;
 import com.campus.recycle.strategy.*;
-import javax.swing.*;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.function.Supplier;
+import javax.swing.*;
 
 final class ItemsPage {
     enum Mode { MARKET, OWN, FAVORITES, MODERATE }
@@ -33,6 +35,7 @@ final class ItemsPage {
     ItemsPage(Desktop desktop, Mode mode) {
         this.desktop = desktop;
         this.mode = mode;
+        category.setPrototypeDisplayValue(new Ui.Choice<>("十个汉字的分类名称", null));
         pager = new Ui.Pager(desktop, this::load);
         JButton details = desktop.button("查看详情", this::details);
         grid.activate(() -> desktop.invoke(this::details));
@@ -210,20 +213,37 @@ final class ItemsPage {
             if (item != null && Objects.equals(item.getCategoryId(), c.getCategoryId()))
                 options.setSelectedIndex(options.getItemCount() - 1);
         }
+        if (item != null && options.getSelectedIndex() == 0) {
+            String original = Objects.toString(item.getCategoryName(), "未分类");
+            options.addItem(new Ui.Choice<>(original + "（仅保留原分类）", item.getCategoryId()));
+            options.setSelectedIndex(options.getItemCount() - 1);
+        }
         JComboBox<Ui.Choice<TradeType>> type = Ui.choices(new Ui.Choice<>("交换", TradeType.EXCHANGE),
                 new Ui.Choice<>("售卖", TradeType.SALE));
         if (item != null && item.getTradeType() == TradeType.SALE) type.setSelectedIndex(1);
         JPanel form = Ui.form("名称", title, "二级分类", options, "交易方式", type, "参考价 ¥", price,
                 "标签（可选）", tags, "描述", new JScrollPane(description));
-        if (!desktop.dialog(item == null ? "发布物品" : "编辑物品", form)) return;
-        Integer categoryId = Ui.value(options);
-        Double amount = Ui.number(price);
-        if (categoryId == null) throw new IllegalArgumentException("请选择启用的二级分类。");
-        if (amount == null) throw new IllegalArgumentException("请填写参考价，免费交换可填 0。");
-        ItemForm input = ItemForm.builder().title(title.getText().strip()).categoryId(categoryId).tradeType(Ui.value(type))
-                .price(amount).tags(tags.getText().strip()).description(description.getText().strip()).build();
-        if (item == null) desktop.run(() -> desktop.app().publishItem(input), id -> load(1));
-        else desktop.write(() -> desktop.app().updateItem(item.getItemId(), input), () -> load(pager.current()));
+        submit(item, form, () -> {
+            if (options.getSelectedIndex() <= 0) throw new IllegalArgumentException("请选择启用的二级分类。");
+            Double amount = Ui.number(price);
+            if (amount == null) throw new IllegalArgumentException("请填写参考价，免费交换可填 0。");
+            return ItemForm.builder().title(title.getText().strip()).categoryId(Ui.value(options))
+                    .tradeType(Ui.value(type)).price(amount).tags(tags.getText().strip())
+                    .description(description.getText().strip()).build();
+        });
+    }
+
+    private void submit(Item item, JPanel form, Supplier<ItemForm> read) {
+        ItemForm input = desktop.validatedDialog(item == null ? "发布物品" : "编辑物品", form, read);
+        if (input == null) return;
+        desktop.run(() -> {
+            if (item == null) return desktop.app().publishItem(input);
+            desktop.app().updateItem(item.getItemId(), input);
+            return item.getItemId();
+        }, id -> load(item == null ? 1 : pager.current()), error -> {
+            desktop.showFailure(error);
+            if (error instanceof ValidationException && desktop.app().isLoggedIn()) submit(item, form, read);
+        });
     }
 
     private record Detail(Item item, String reason, boolean favorite) {}

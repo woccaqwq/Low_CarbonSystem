@@ -3,9 +3,10 @@ package com.campus.recycle.ui;
 import com.campus.recycle.entity.FlowRecord;
 import com.campus.recycle.entity.Review;
 import com.campus.recycle.entity.enums.FlowStatus;
-import javax.swing.*;
+import com.campus.recycle.service.support.Limits;
 import java.awt.BorderLayout;
 import java.util.List;
+import javax.swing.*;
 
 final class FlowPage extends JPanel {
     private final Desktop desktop;
@@ -70,7 +71,7 @@ final class FlowPage extends JPanel {
     private void cancel() {
         FlowRecord f = records.selected();
         if (f == null) return;
-        String reason = desktop.prompt("取消意向", "取消原因（选填）", false, 200);
+        String reason = desktop.prompt("取消意向", "取消原因（必填）", true, Limits.TEXT_MAX_CODE_POINTS);
         if (reason != null && desktop.confirm("确认取消该意向？"))
             desktop.write(() -> desktop.app().cancelFlow(f.getFlowId(), reason), this::refresh);
     }
@@ -87,8 +88,10 @@ final class FlowPage extends JPanel {
     private void review(FlowRecord flow) {
         JSpinner stars = new JSpinner(new SpinnerNumberModel(5, 1, 5, 1));
         JTextArea comment = Ui.area("", 4);
-        if (!desktop.dialog("评价 · " + flow.getItemTitle(), Ui.form("星级", stars, "内容（不超过 200 字）", new JScrollPane(comment)))) return;
-        String text = Desktop.checkedText(comment.getText(), false, 200, "评价");
+        String text = desktop.validatedDialog("评价 · " + flow.getItemTitle(),
+                Ui.form("星级", stars, "内容（不超过 200 字）", new JScrollPane(comment)),
+                () -> Desktop.checkedText(comment.getText(), false, 200, "评价"));
+        if (text == null) return;
         int score = (Integer) stars.getValue();
         desktop.write(() -> desktop.app().submitReview(flow.getFlowId(), score, text), this::refreshCredit);
     }
