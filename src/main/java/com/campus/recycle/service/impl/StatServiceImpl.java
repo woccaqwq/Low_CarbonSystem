@@ -10,10 +10,10 @@ import com.campus.recycle.dao.impl.UserDaoImpl;
 import com.campus.recycle.entity.ActiveUserStat;
 import com.campus.recycle.entity.CategoryStat;
 import com.campus.recycle.entity.MonthStat;
+import com.campus.recycle.entity.SessionUser;
 import com.campus.recycle.entity.StatOverview;
 import com.campus.recycle.entity.StatQuery;
 import com.campus.recycle.entity.StatReport;
-import com.campus.recycle.entity.SessionUser;
 import com.campus.recycle.exception.BusinessException;
 import com.campus.recycle.exception.ErrorCode;
 import com.campus.recycle.exception.ValidationException;
@@ -23,13 +23,16 @@ import com.campus.recycle.service.support.Limits;
 import com.campus.recycle.util.CsvExporter;
 import com.campus.recycle.util.DBUtil;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.time.LocalDate;
 import java.time.Year;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.TreeSet;
 
 /**
  * 统计业务实现：单一读事务组装报表、跨年月份合并、配置系数校验与 CSV 导出。
@@ -38,6 +41,7 @@ import java.util.Objects;
 public final class StatServiceImpl implements StatService {
     private static final String CO2_KEY = "stat.co2.per_item_kg";
 
+    private final UserDao users;
     private final StatDao stats;
     private final SysConfigDao configs;
     private final CsvExporter exporter;
@@ -65,6 +69,7 @@ public final class StatServiceImpl implements StatService {
     public StatServiceImpl(DBUtil database, StatDao stats, SysConfigDao configs, CsvExporter exporter,
                            ActivityRankDao rankings, UserDao users) {
         Objects.requireNonNull(database, "database");
+        this.users = users;
         this.stats = Objects.requireNonNull(stats, "stats");
         this.configs = Objects.requireNonNull(configs, "configs");
         this.exporter = Objects.requireNonNull(exporter, "exporter");
@@ -75,30 +80,41 @@ public final class StatServiceImpl implements StatService {
 
     @Override
     public StatReport buildReport(LocalDate from, LocalDate to) {
-        return assemble(null, from, to);
+        return tx.call(c -> assemble(c, buildQuery(null, from, to)));
     }
 
     @Override
     public StatReport buildPersonalReport(int userId, LocalDate from, LocalDate to) throws BusinessException {
         Guards.requirePositive(userId, "userId");
-        return assemble(userId, from, to);
+        return tx.call(c -> {
+            Guards.requireActiveUser(users, c, userId);
+            return assemble(c, buildQuery(userId, from, to));
+        });
     }
 
-    /**
-     * 在同一个读事务中组装报表；userId 为 null 表示全平台口径。
-     * @param userId 个人口径的用户编号或 null @param from 起始日期或 null @param to 结束日期或 null
-     * @return 同一快照的不可变报表
-     */
-    private StatReport assemble(Integer userId, LocalDate from, LocalDate to) {
-        StatQuery query = buildQuery(userId, from, to);
-        return tx.call(connection -> {
-            StatOverview overview = stats.getOverview(connection, query);
-            List<CategoryStat> categories = stats.countByCategory(connection, query);
-            List<MonthStat> months = collectMonths(connection, from, to, query);
-            double coefficient = readCoefficient(connection);
-            double co2 = StatReportCsv.round2(coefficient * overview.getCounts().getFlowedItemCount());
-            return new StatReport(from, to, overview, categories, months, coefficient, co2);
-        });
+    @Override
+    public StatReport buildPlatformReport(LocalDate from, LocalDate to, SessionUser admin) {
+        return adminGuard.call(admin, c -> assemble(c, buildQuery(null, from, to)));
+    }
+
+    /** 概览、月表、分类和两项估算共享授权检查所用连接。 */
+    private StatReport assemble(Connection connection, StatQuery query) {
+        StatOverview overview = stats.getOverview(connection, query);
+        List<CategoryStat> categories = stats.countByCategory(connection, query);
+        List<MonthStat> months = collectMonths(connection, query);
+        double coefficient = readCoefficient(connection);
+        double co2 = StatReportCsv.round2(coefficient * overview.getCounts().getFlowedItemCount());
+        var rate = configs.findByKey(connection, "stat.savings.per_item_yuan")
+                .map(row -> parseSavings(row.getConfigValue())).orElse(null);
+        return new StatReport(query.getFrom(), query.getTo(), overview, categories, months, coefficient, co2, rate);
+    }
+
+    private static BigDecimal parseSavings(String raw) {
+        String value = raw.strip();
+        if (!value.matches("[0-9]{1,12}(\\.[0-9]{1,2})?")) {
+            throw new BusinessException(ErrorCode.CONFIG_INVALID);
+        }
+        return new BigDecimal(value);
     }
 
     @Override
@@ -126,8 +142,14 @@ public final class StatServiceImpl implements StatService {
 
     @Override
     public List<ActiveUserStat> topActiveUsers(int limit, SessionUser admin) throws BusinessException {
+        return topActiveUsers(limit, null, null, admin);
+    }
+
+    @Override
+    public List<ActiveUserStat> topActiveUsers(int limit, LocalDate from, LocalDate to, SessionUser admin) {
         Guards.requireRange(limit, Limits.RANK_MIN, Limits.RANK_MAX, "limit");
-        return adminGuard.call(admin, connection -> rankings.findTopActive(connection, limit));
+        buildQuery(null, from, to);
+        return adminGuard.call(admin, c -> rankings.findTopActive(c, limit, from, to));
     }
 
     private double readCoefficient(Connection connection) {
@@ -149,13 +171,21 @@ public final class StatServiceImpl implements StatService {
         }
     }
 
-    private List<MonthStat> collectMonths(Connection connection, LocalDate from, LocalDate to, StatQuery query) {
-        int firstYear = from != null ? from.getYear() : (to != null ? to.getYear() : Year.now().getValue());
-        int lastYear = to != null ? to.getYear() : firstYear;
-        List<MonthStat> result = new ArrayList<>();
-        for (int year = firstYear; year <= lastYear; year++) {
-            result.addAll(stats.countByMonth(connection, String.format("%04d", year), query));
+    private List<MonthStat> collectMonths(Connection connection, StatQuery query) {
+        var years = new TreeSet<>(stats.activityYears(connection, query));
+        LocalDate from = query.getFrom(), to = query.getTo();
+        // 有界的小范围保留完整空年。超长范围避免生成近十二万行空月份。
+        if (from != null && to != null && to.getYear() - from.getYear() <= 100) {
+            for (int year = from.getYear(); year <= to.getYear(); year++) {
+                years.add(String.format(Locale.ROOT, "%04d", year));
+            }
         }
+        if (years.isEmpty()) {
+            int year = from != null ? from.getYear() : to == null ? Year.now().getValue() : to.getYear();
+            years.add(String.format(Locale.ROOT, "%04d", year));
+        }
+        List<MonthStat> result = new ArrayList<>();
+        for (String year : years) result.addAll(stats.countByMonth(connection, year, query));
         return result;
     }
 

@@ -185,6 +185,9 @@ class EndToEndScenarioTest extends SystemTestFixture {
 
         login("buyer05");
         int flowId = facade.requestFlow(itemId, "想买");
+        assertThrows(BusinessException.class, () -> facade.cancelFlow(flowId, "　 "));
+        assertThrows(BusinessException.class, () -> facade.cancelFlow(flowId, "字".repeat(201)));
+        assertEquals(1, facade.myFlows(FlowStatus.PENDING).size());
         facade.cancelFlow(flowId, "临时不需要了");
         List<FlowRecord> cancelled = facade.myFlows(FlowStatus.CANCELLED);
         assertEquals(1, cancelled.size());

@@ -18,7 +18,7 @@ mvn package
 java -jar target/low-carbon-system.jar
 ```
 
-Windows 下也可在构建后双击 [run-desktop.cmd](../../run-desktop.cmd)。脚本从项目根目录启动，读取 `target/low-carbon-system.jar`。若单独分发 JAR，使用 Java 17 或更高版本，在固定的可写目录运行 `java -jar low-carbon-system.jar`。默认数据库位于启动工作目录的 `data/campus.db`。
+Windows 下也可在构建后双击 [run-desktop.cmd](../../run-desktop.cmd)。脚本从自身所在目录启动，先查找同目录的 `low-carbon-system.jar`，再查找 `target/low-carbon-system.jar`。若单独分发 JAR，使用 Java 17 或更高版本，在固定的可写目录运行 `java -jar low-carbon-system.jar`。默认数据库位于启动工作目录的 `data/campus.db`。
 
 ### 使用独立演示库
 
@@ -36,7 +36,7 @@ java "-Dcampus.db.path=target/demo/campus.db" -jar target/low-carbon-system.jar
 4. 在“个人统计”生成报表，选择新文件名导出 CSV。核对概览和月份中的成交记录。买方参与的成交计入流转统计，物品数量按发布人计算。
 5. 用 `admin / admin123` 打开后台，查看账号、分类、平台统计、活跃用户与日志。要演示违规下架，可另选一件在架物品，填写原因并确认，再切回该物品的发布人查看详情。
 
-若演示取消意向，请另建一笔待确认记录并填写取消原因。已成交的记录保留在历史列表中。
+待确认意向可填写 1 至 200 字的必填原因后取消。空白原因会得到提示，修正后可继续提交。已成交的记录保留在历史列表中。
 
 ## 运行检查
 
@@ -45,9 +45,15 @@ java "-Dcampus.db.path=target/demo/campus.db" -jar target/low-carbon-system.jar
 | 双击脚本后提示缺少 JAR | 在项目根目录执行 `mvn package`，检查 `target/low-carbon-system.jar` 是否生成。 |
 | 命令行与双击启动看到的数据不同 | 对照启动目录和 `campus.db.path`。相对路径从程序的工作目录计算。 |
 | 导出的日期与输入框不同 | 修改日期后点击“生成报表”，再导出新文件。导出使用最近一次成功生成的报表。 |
-| 窗口测试显示跳过 | 在可显示 Swing 窗口的桌面会话中运行 `mvn "-Dtest=DesktopWorkflowTest" test`。两项窗口测试使用临时 SQLite 库。 |
+| 窗口测试显示跳过 | 在可显示 Swing 窗口的桌面会话中运行 `mvn "-Dtest=DesktopWorkflowTest" test`。当前桌面测试共 7 项，其中 5 项操作实际窗口并使用独立临时库，另 2 项校验输入。 |
 
-## 本机验收记录
+## 2026-12-14 交付复测
+
+以 `865b0e4` 为基线，`mvn clean verify` 的离线执行通过 348 项，另测 3 项性能场景。Java 17 下从成品 JAR 加载桌面类，在两种窗口尺寸各通过 7 项。发布与编辑复用校验，退出后清理页面和报表授权，停用账号及过期角色在后续操作时重新核对。日期变化需重新生成统计，活跃排行随平台日期变化。
+
+参见[最终复测与局限](../final/testing.md)、[学生与管理员操作](../final/README.md)和[按模块评审清单](../final/review.md)。新结果不计入下方历史数字。
+
+## 迭代三原始验收记录
 
 Maven 打包成功。38 份 Surefire 报告共记录 319 项测试，失败、错误和跳过均为 0。其中包含 15 项跨层集成测试和 3 项桌面端测试。
 

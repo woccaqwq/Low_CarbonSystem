@@ -3,6 +3,7 @@ package com.campus.recycle.dao;
 import com.campus.recycle.entity.ActiveUserStat;
 import com.campus.recycle.exception.DataAccessException;
 import java.sql.Connection;
+import java.time.LocalDate;
 import java.util.List;
 
 /**
@@ -15,4 +16,8 @@ public interface ActivityRankDao {
 
     /** @param connection 外部连接，不关闭、不提交 @param limit 1–50 @return 降序排行行 */
     List<ActiveUserStat> findTopActive(Connection connection, int limit) throws DataAccessException;
+
+    /** 日期闭区间，任一端可空。成交按完成时间，发布按创建时间。 */
+    List<ActiveUserStat> findTopActive(Connection connection, int limit,
+                                       LocalDate from, LocalDate to);
 }

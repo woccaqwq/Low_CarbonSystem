@@ -138,4 +138,45 @@ class StatAndAdminServiceTest {
         List<OperationLog> recent = adminService.recentLogs(10);
         assertFalse(recent.isEmpty());
     }
+
+    @Test
+    void categoryHierarchyAndAuditStayConsistent() {
+        var dao = new CategoryDaoImpl(database);
+        CategoryService service = new com.campus.recycle.service.impl.CategoryServiceImpl(
+                database, dao, items, users, logs);
+        assertThrows(BusinessException.class, () -> service.listAll(student));
+        int root = service.create("数码", null, 5, admin);
+        int child = service.create("耳机", root, 2, admin);
+        int sibling = service.create("音箱", root, 3, admin);
+        assertThrows(BusinessException.class, () -> service.delete(root, admin));
+        int before = logs.findRecent(100).size();
+        assertThrows(BusinessException.class, () -> service.create("耳机", root, 9, admin));
+        assertThrows(BusinessException.class, () -> service.create("三级", child, 4, admin));
+        assertThrows(BusinessException.class, () -> service.update(root, "自引用", root, 1, admin));
+        assertThrows(BusinessException.class, () -> service.update(child, "音箱", root, 1, admin));
+        assertThrows(BusinessException.class, () -> service.update(root, "数码", 999999, 1, admin));
+        assertThrows(BusinessException.class, () -> service.setEnabled(child, false, student));
+        assertEquals(before, logs.findRecent(100).size());
+        service.update(child, "头戴耳机", root, 1, admin);
+        service.setEnabled(root, false, admin);
+        assertTrue(service.listEnabled().stream().noneMatch(c -> c.getCategoryId() == child));
+        assertEquals("头戴耳机", dao.findById(child).orElseThrow().getName());
+        assertEquals(1, dao.findById(child).orElseThrow().getSortNo());
+        service.delete(sibling, admin);
+        assertTrue(dao.findById(sibling).isEmpty());
+        assertEquals(before + 3, logs.findRecent(100).size());
+    }
+
+    @Test
+    void platformReportsAndRanksRejectInvalidScopes() {
+        LocalDate now = LocalDate.now();
+        assertThrows(BusinessException.class, () -> statService.buildPlatformReport(null, null, student));
+        assertThrows(BusinessException.class, () -> statService.buildPlatformReport(now, now.minusDays(1), admin));
+        assertThrows(BusinessException.class, () -> statService.topActiveUsers(51, admin));
+        assertEquals(2, statService.buildPersonalReport(student.getUserId(), now, now)
+                .getOverview().getCounts().getItemCount());
+        assertEquals(2, statService.topActiveUsers(10, now, now, admin).get(0).getPublishedItemCount());
+        assertEquals(0, statService.buildPlatformReport(null, now.minusDays(1), admin)
+                .getOverview().getCounts().getItemCount());
+    }
 }

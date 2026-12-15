@@ -4,8 +4,8 @@ import com.campus.recycle.entity.CategoryStat;
 import com.campus.recycle.entity.MonthStat;
 import com.campus.recycle.entity.StatOverview;
 import com.campus.recycle.entity.StatQuery;
-import com.campus.recycle.entity.enums.ItemStatus;
 import com.campus.recycle.entity.enums.FlowStatus;
+import com.campus.recycle.entity.enums.ItemStatus;
 import java.sql.Connection;
 import java.util.List;
 
@@ -51,4 +51,7 @@ public interface StatDao {
     StatOverview getOverview(Connection connection);
     /** @param connection 外部连接 @param query 范围 @return 概览 */
     StatOverview getOverview(Connection connection, StatQuery query);
+
+    /** 返回查询范围内实际出现的自然年，用于无界和跨年报表。 */
+    List<String> activityYears(Connection connection, StatQuery query);
 }

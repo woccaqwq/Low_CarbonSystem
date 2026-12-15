@@ -6,6 +6,7 @@ import com.campus.recycle.dao.ItemDao;
 import com.campus.recycle.dao.OperationLogDao;
 import com.campus.recycle.dao.UserDao;
 import com.campus.recycle.dao.factory.DaoFactory;
+import com.campus.recycle.entity.Category;
 import com.campus.recycle.entity.Favorite;
 import com.campus.recycle.entity.Item;
 import com.campus.recycle.entity.ItemForm;
@@ -16,6 +17,7 @@ import com.campus.recycle.entity.SessionUser;
 import com.campus.recycle.entity.enums.ItemStatus;
 import com.campus.recycle.exception.BusinessException;
 import com.campus.recycle.exception.ErrorCode;
+import com.campus.recycle.exception.ValidationException;
 import com.campus.recycle.service.ItemService;
 import com.campus.recycle.service.support.AuditLog;
 import com.campus.recycle.service.support.Guards;
@@ -28,7 +30,6 @@ import java.util.Optional;
 
 /** 物品业务实现：所有权、分类、状态守卫与发布/下架日志事务。 */
 public final class ItemServiceImpl implements ItemService {
-    private final DBUtil database;
     private final ItemDao items;
     private final CategoryDao categories;
     private final FavoriteDao favorites;
@@ -47,7 +48,7 @@ public final class ItemServiceImpl implements ItemService {
      */
     public ItemServiceImpl(DBUtil database, ItemDao items, CategoryDao categories, FavoriteDao favorites,
                            UserDao users, OperationLogDao logs) {
-        this.database = Objects.requireNonNull(database, "database");
+        Objects.requireNonNull(database, "database");
         this.items = Objects.requireNonNull(items, "items");
         this.categories = Objects.requireNonNull(categories, "categories");
         this.favorites = Objects.requireNonNull(favorites, "favorites");
@@ -63,6 +64,9 @@ public final class ItemServiceImpl implements ItemService {
         return tx.call(connection -> {
             requireActiveUser(connection, owner.getUserId());
             requireCategory(connection, form.getCategoryId());
+            if (items.publishedRecently(connection, owner.getUserId(), form.getTitle())) {
+                throw new ValidationException("title", ErrorCode.ITEM_DUPLICATED);
+            }
             Item item = new Item();
             item.setOwnerId(owner.getUserId());
             applyForm(item, form);
@@ -78,10 +82,13 @@ public final class ItemServiceImpl implements ItemService {
         Objects.requireNonNull(form, "form");
         Guards.requireLogin(operator);
         tx.run(connection -> {
+            requireActiveUser(connection, operator.getUserId());
             Item item = requireItem(connection, itemId);
             requireOwnerOf(item, operator.getUserId());
             requireMutable(item);
-            requireCategory(connection, form.getCategoryId());
+            if (!Objects.equals(item.getCategoryId(), form.getCategoryId())) {
+                requireCategory(connection, form.getCategoryId());
+            }
             applyForm(item, form);
             Guards.requireUpdated(items.update(connection, item), "物品修改");
             logs.insert(connection, AuditLog.of(operator.getUserId(), LogAction.ITEM_UPDATE,
@@ -94,6 +101,7 @@ public final class ItemServiceImpl implements ItemService {
     public void offline(int itemId, SessionUser operator) throws BusinessException {
         Guards.requireLogin(operator);
         tx.run(connection -> {
+            requireActiveUser(connection, operator.getUserId());
             Item item = requireItem(connection, itemId);
             requireOwnerOf(item, operator.getUserId());
             requireOnSale(item);
@@ -121,17 +129,23 @@ public final class ItemServiceImpl implements ItemService {
     public void favorite(int itemId, int userId) throws BusinessException {
         Guards.requirePositive(itemId, "itemId");
         Guards.requirePositive(userId, "userId");
-        if (items.findById(itemId).isEmpty()) {
-            throw new BusinessException(ErrorCode.ITEM_NOT_FOUND);
-        }
-        favorites.insert(new Favorite(userId, itemId));
+        tx.run(connection -> {
+            requireItem(connection, itemId);
+            requireActiveUser(connection, userId);
+            favorites.insert(connection, new Favorite(userId, itemId));
+            return null;
+        });
     }
 
     @Override
     public void unfavorite(int itemId, int userId) throws BusinessException {
         Guards.requirePositive(itemId, "itemId");
         Guards.requirePositive(userId, "userId");
-        favorites.deleteByUserAndItem(userId, itemId);
+        tx.run(connection -> {
+            requireActiveUser(connection, userId);
+            favorites.deleteByUserAndItem(connection, userId, itemId);
+            return null;
+        });
     }
 
     @Override
@@ -170,15 +184,17 @@ public final class ItemServiceImpl implements ItemService {
     }
 
     private void requireCategory(Connection connection, Integer categoryId) {
-        if (categoryId != null && categories.findById(connection, categoryId).isEmpty()) {
-            throw new BusinessException(ErrorCode.CATEGORY_NOT_FOUND);
+        if (categoryId == null) throw new ValidationException("categoryId", ErrorCode.CATEGORY_UNAVAILABLE);
+        Category child = categories.findById(connection, categoryId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.CATEGORY_NOT_FOUND));
+        if (child.isRoot() || !child.isEnabled() || categories.findById(connection, child.getParentId())
+                .filter(parent -> parent.isRoot() && parent.isEnabled()).isEmpty()) {
+            throw new ValidationException("categoryId", ErrorCode.CATEGORY_UNAVAILABLE);
         }
     }
 
     private void requireActiveUser(Connection connection, int userId) {
-        if (users.findById(connection, userId).isEmpty()) {
-            throw new BusinessException(ErrorCode.USER_NOT_FOUND_BY_ID);
-        }
+        Guards.requireActiveUser(users, connection, userId);
     }
 
     private static void requireOwnerOf(Item item, int userId) {

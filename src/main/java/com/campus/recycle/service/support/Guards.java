@@ -1,10 +1,13 @@
 package com.campus.recycle.service.support;
 
+import com.campus.recycle.dao.UserDao;
 import com.campus.recycle.entity.SessionUser;
+import com.campus.recycle.entity.User;
 import com.campus.recycle.exception.BusinessException;
 import com.campus.recycle.exception.DataAccessException;
 import com.campus.recycle.exception.ErrorCode;
 import com.campus.recycle.exception.ValidationException;
+import java.sql.Connection;
 
 /**
  * 业务前置条件守卫：字段校验、会话所有权、管理员身份与"必需更新命中 1 行"的判定。
@@ -86,5 +89,11 @@ public final class Guards {
             throw new DataAccessException(ErrorCode.DB_ERROR.getMessage(),
                     new IllegalStateException(scene + "预期更新 1 行，实际 " + rows + " 行"));
         }
+    }
+
+    /** 写入前在调用方事务中重新确认账号仍然存在且启用。 */
+    public static User requireActiveUser(UserDao users, Connection connection, int userId) {
+        return users.findById(connection, userId).filter(User::isEnabled)
+                .orElseThrow(() -> new BusinessException(ErrorCode.PERMISSION_DENIED));
     }
 }

@@ -71,4 +71,7 @@ public interface ItemDao {
     boolean existsOnSale(Connection connection, int itemId) throws DataAccessException;
     /** @param connection 外部连接 @param query 检索条件 @return 分页结果 */
     PageResult<Item> search(Connection connection, ItemQuery query) throws DataAccessException;
+
+    /** 在发布事务中检查同一用户近一分钟内的同名记录，含已下架、已流转物品。 */
+    boolean publishedRecently(Connection connection, int ownerId, String title) throws DataAccessException;
 }

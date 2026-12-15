@@ -3,8 +3,6 @@ package com.campus.recycle.ui;
 import com.campus.recycle.entity.*;
 import com.campus.recycle.exception.BusinessException;
 import com.campus.recycle.exception.ErrorCode;
-import javax.swing.*;
-import javax.swing.filechooser.FileNameExtensionFilter;
 import java.awt.*;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,6 +10,9 @@ import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import javax.swing.*;
+import javax.swing.filechooser.FileNameExtensionFilter;
 
 final class ReportPage extends JPanel {
     private final Desktop desktop;
@@ -20,10 +21,11 @@ final class ReportPage extends JPanel {
     private final JTextField to = new JTextField(10);
     private final JLabel inventory = new JLabel(), transactions = new JLabel(), credit = new JLabel(), carbon = new JLabel();
     private final JButton export;
+    private final JLabel savings = new JLabel();
     private final Ui.Grid<CountRow> categories = new Ui.Grid<>(headers("分类"), CountRow::columns);
     private final Ui.Grid<CountRow> months = new Ui.Grid<>(headers("月份"), CountRow::columns);
     private final Ui.Grid<ActiveUserStat> ranking = new Ui.Grid<>(
-            new String[]{"用户", "信用", "成交参与", "发布数", "累计活跃度"},
+            new String[]{"用户", "信用", "成交参与", "发布数", "活跃度"},
             u -> new Object[]{u.getNickname(), u.getCreditScore(), u.getDealCount(), u.getPublishedItemCount(), u.getActivityScore()});
     private final MonthChart chart = new MonthChart();
     private StatReport report;
@@ -50,27 +52,35 @@ final class ReportPage extends JPanel {
         tabs.add("月度成交图", new JScrollPane(chart));
         if (platform) {
             JPanel rank = new JPanel(new BorderLayout());
-            rank.add(Ui.row(new JLabel("累计排行，不随报表日期筛选；活跃度 = 2 × 成交参与 + 发布数")), BorderLayout.NORTH);
+            rank.add(Ui.row(new JLabel("按报表日期排行，留空为累计。活跃度 = 2 × 成交参与 + 发布数")), BorderLayout.NORTH);
             rank.add(ranking.scroll);
             tabs.add("活跃用户", rank);
         }
         export = desktop.button("导出 CSV", this::export);
         export.setEnabled(false);
+        var changed = new javax.swing.event.DocumentListener() {
+            private void invalidateReport() { report = null; export.setEnabled(false); }
+            public void insertUpdate(javax.swing.event.DocumentEvent e) { invalidateReport(); }
+            public void removeUpdate(javax.swing.event.DocumentEvent e) { invalidateReport(); }
+            public void changedUpdate(javax.swing.event.DocumentEvent e) { invalidateReport(); }
+        };
+        from.getDocument().addDocumentListener(changed);
+        to.getDocument().addDocumentListener(changed);
         add(Ui.page(platform ? "平台统计" : "个人统计", top, tabs,
-                Ui.row(new JLabel("日期留空表示不限；减排量为估算值。"), export)), BorderLayout.CENTER);
+                Ui.row(savings, export)), BorderLayout.CENTER);
     }
 
     void refresh() {
+        report = null;
+        export.setEnabled(false);
         LocalDate start = parseDate(from.getText());
         LocalDate end = parseDate(to.getText());
         if (start != null && end != null && start.isAfter(end))
             throw new IllegalArgumentException("起始日期不能晚于结束日期。");
-        report = null;
-        export.setEnabled(false);
         desktop.run(() -> {
             if (platform) {
                 requireCurrentAdmin();
-                return new Data(desktop.app().platformReport(start, end), desktop.app().topActiveUsers(20));
+                return new Data(desktop.app().platformReport(start, end), desktop.app().topActiveUsers(20, start, end));
             }
             return new Data(desktop.app().myReport(start, end), List.of());
         }, this::display);
@@ -90,11 +100,14 @@ final class ReportPage extends JPanel {
         credit.setText(platform ? String.format(Locale.ROOT, "用户 %d　平均信用 %.1f", overview.getUserCount(), overview.getAverageCreditScore())
                 : "我的信用 " + desktop.app().currentUser().orElseThrow().getCreditScore());
         carbon.setText(String.format(Locale.ROOT, "估算减排 %.2f kg CO₂", report.getCo2SavedKg()));
+        savings.setText(report.getEstimatedSavings().map(amount -> "节约估算 ¥" + amount.toPlainString()
+                + "（课程示例，口径待确认）").orElse("节约金额系数待小组确认，暂不估算。"));
         categories.set(report.getCategories().stream().map(c -> new CountRow(c.getCategoryName(), c.getCounts())).toList());
         months.set(report.getMonths().stream().map(m -> new CountRow(m.getMonth().toString(), m.getCounts())).toList());
         ranking.set(data.rank());
         chart.setMonths(report.getMonths());
-        export.setEnabled(true);
+        export.setEnabled(Objects.equals(report.getFrom(), parseDate(from.getText()))
+                && Objects.equals(report.getTo(), parseDate(to.getText())));
     }
 
     private void export() {
@@ -107,8 +120,8 @@ final class ReportPage extends JPanel {
         if (chooser.showSaveDialog(desktop) != JFileChooser.APPROVE_OPTION) return;
         Path file = chooser.getSelectedFile().toPath();
         Path target = file.toString().toLowerCase(Locale.ROOT).endsWith(".csv") ? file : Path.of(file + ".csv");
-        if (Files.exists(target)) throw new IllegalArgumentException("文件已存在，请换一个文件名。");
         desktop.run(() -> {
+            if (Files.exists(target)) throw new IllegalArgumentException("文件已存在，请换一个文件名。");
             if (platform) requireCurrentAdmin();
             return desktop.app().exportReport(snapshot, target);
         }, result -> desktop.notice("已导出：" + result));

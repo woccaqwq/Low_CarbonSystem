@@ -70,6 +70,7 @@ public final class ReviewServiceImpl implements ReviewService {
         Guards.requireRange(score, Limits.SCORE_MIN, Limits.SCORE_MAX, "score");
         Guards.requireLength(content, Limits.TEXT_MAX_CODE_POINTS, "content");
         tx.run(connection -> {
+            Guards.requireActiveUser(users, connection, fromUserId);
             FlowRecord record = eligibility.eligibleFlow(connection, flowId, fromUserId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.REVIEW_NOT_ALLOWED));
             int toUserId = ReviewEligibility.receiverOf(record, fromUserId);
@@ -90,11 +91,7 @@ public final class ReviewServiceImpl implements ReviewService {
     @Override
     public boolean canReview(int flowId, int userId) {
         if (flowId <= 0 || userId <= 0) { return false; }
-        try {
-            return tx.call(connection -> eligibility.eligibleFlow(connection, flowId, userId).isPresent());
-        } catch (RuntimeException failure) {
-            return false;
-        }
+        return tx.call(connection -> eligibility.eligibleFlow(connection, flowId, userId).isPresent());
     }
 
     /** 中评不触发写操作，避免无意义的行更新。 */

@@ -4,24 +4,26 @@ import com.campus.recycle.application.ApplicationFacade;
 import com.campus.recycle.entity.SessionUser;
 import com.campus.recycle.exception.BusinessException;
 import com.campus.recycle.exception.DataAccessException;
-import javax.swing.*;
+import com.campus.recycle.exception.ErrorCode;
+import com.campus.recycle.util.RuntimeLog;
 import java.awt.*;
 import java.awt.event.*;
 import java.util.Arrays;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
-import java.util.logging.Level;
-import java.util.logging.Logger;
+import java.util.function.Supplier;
+import javax.swing.*;
 
 public final class Desktop extends JFrame {
-    private static final Logger LOG = Logger.getLogger(Desktop.class.getName());
+    private SessionUser displayed;
     private final JPanel screen = new JPanel(new BorderLayout());
     private final JLabel status = new JLabel(" ");
     private final JLabel identity = new JLabel();
     private final JPanel blocker = new JPanel();
     private ApplicationFacade facade;
     private boolean busy;
+    private boolean firstLogin = true;
     private Runnable reload = () -> {};
     private Runnable search = () -> {};
 
@@ -39,7 +41,8 @@ public final class Desktop extends JFrame {
         setGlassPane(blocker);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setMinimumSize(new Dimension(860, 570));
-        setSize(1090, 700);
+        Rectangle area = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        setSize(Math.min(area.width, 1090), Math.min(area.height, 700));
         setLocationRelativeTo(null);
         shortcut("F5", "reload", () -> reload.run());
         shortcut("control F", "search", () -> search.run());
@@ -84,25 +87,53 @@ public final class Desktop extends JFrame {
         run(work, completed, this::showFailure);
     }
 
-    private <T> void run(Callable<T> work, Consumer<T> completed, Consumer<Throwable> failed) {
+    <T> void run(Callable<T> work, Consumer<T> completed, Consumer<Throwable> failed) {
         if (busy) return;
         busy = true;
         blocker.setVisible(true);
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         status.setText("处理中…");
         new SwingWorker<T, Void>() {
-            @Override protected T doInBackground() throws Exception { return work.call(); }
+            private final SessionUser expected = displayed;
+
+            @Override protected T doInBackground() throws Exception {
+                if (expected != null) {
+                    var current = app().refreshCurrentUser();
+                    if (current.isEmpty() || !sameAccount(expected, current.get())) {
+                        app().logout();
+                        throw new BusinessException(ErrorCode.PERMISSION_DENIED);
+                    }
+                }
+                return work.call();
+            }
             @Override protected void done() {
                 busy = false;
                 blocker.setVisible(false);
                 setDefaultCloseOperation(EXIT_ON_CLOSE);
                 status.setText(" ");
-                try { completed.accept(get()); }
+                try {
+                    T result = get();
+                    if (expected != null) {
+                        var current = app().currentUser();
+                        if (current.isEmpty() || !sameAccount(expected, current.get())) {
+                            app().logout();
+                            loginScreen();
+                            notice("账号状态已变更，请重新登录。");
+                            return;
+                        }
+                        setIdentity(current.get());
+                    }
+                    completed.accept(result);
+                }
                 catch (ExecutionException error) { failed.accept(error.getCause()); }
                 catch (InterruptedException error) { Thread.currentThread().interrupt(); }
                 catch (RuntimeException error) { failed.accept(error); }
             }
         }.execute();
+    }
+
+    private static boolean sameAccount(SessionUser a, SessionUser b) {
+        return a.getUserId() == b.getUserId() && a.getRole() == b.getRole();
     }
 
     void write(Runnable work, Runnable completed) {
@@ -113,18 +144,24 @@ public final class Desktop extends JFrame {
 
     void showFailure(Throwable cause) {
         if (cause instanceof BusinessException || cause instanceof IllegalArgumentException) {
-            error(cause.getMessage(), null);
-            if (!app().isLoggedIn() && signOutVisible()) loginScreen();
+            if (signOutVisible() && (app().currentUser().isEmpty()
+                    || !sameAccount(displayed, app().currentUser().orElseThrow()))) {
+                app().logout();
+                loginScreen();
+                error("账号状态已变更，请重新登录。", null);
+                return;
+            }
+            error(cause.getMessage(), cause.getCause());
         } else {
             error(cause instanceof DataAccessException ? "数据库操作失败，请检查数据文件是否可访问。"
                     : "操作失败，请稍后重试。", cause);
         }
     }
 
-    private boolean signOutVisible() { return screen.getComponentCount() > 1; }
+    private boolean signOutVisible() { return displayed != null; }
 
     private void error(String message, Throwable cause) {
-        if (cause != null) LOG.log(Level.WARNING, message, cause);
+        if (cause != null) RuntimeLog.failure(Desktop.class, "operation", cause);
         JOptionPane.showMessageDialog(this, message, "未能完成", JOptionPane.ERROR_MESSAGE);
     }
 
@@ -140,8 +177,17 @@ public final class Desktop extends JFrame {
 
     String prompt(String title, String label, boolean required, int limit) {
         JTextArea input = Ui.area("", 3);
-        if (!dialog(title, Ui.form(label, new JScrollPane(input)))) return null;
-        return checkedText(input.getText(), required, limit, label);
+        return validatedDialog(title, Ui.form(label, new JScrollPane(input)),
+                () -> checkedText(input.getText(), required, limit, label));
+    }
+
+    /** 重用原表单，提示后仍保留用户输入。 */
+    <T> T validatedDialog(String title, Component form, Supplier<T> read) {
+        while (dialog(title, form)) {
+            try { return read.get(); }
+            catch (IllegalArgumentException invalid) { error(invalid.getMessage(), null); }
+        }
+        return null;
     }
 
     static String checkedText(String value, boolean required, int limit, String label) {
@@ -152,6 +198,9 @@ public final class Desktop extends JFrame {
     }
 
     private void loginScreen() {
+        displayed = null;
+        identity.setText("");
+        status.setText(" ");
         screen.removeAll();
         reload = () -> {};
         search = () -> {};
@@ -160,7 +209,7 @@ public final class Desktop extends JFrame {
         JButton login = button("登录", () -> {
             String username = account.getText().strip();
             String secret = password(password);
-            if (username.isEmpty() || secret.isEmpty()) throw new IllegalArgumentException("请输入用户名和密码。");
+            if (username.isEmpty() || secret.isBlank()) throw new IllegalArgumentException("请输入用户名和密码。");
             run(() -> app().login(username, secret), this::home);
         });
         JButton register = button("注册学生账号", () -> register(account));
@@ -174,6 +223,10 @@ public final class Desktop extends JFrame {
         getRootPane().setDefaultButton(login);
         refreshScreen();
         account.requestFocusInWindow();
+        if (firstLogin) {
+            firstLogin = false;
+            SwingUtilities.invokeLater(RuntimeLog::ready);
+        }
     }
 
     private void register(JTextField account) {
@@ -204,8 +257,8 @@ public final class Desktop extends JFrame {
 
     private static String newPassword(JPasswordField field) {
         String value = password(field);
-        if (value.length() < 6 || value.length() > 20 || !value.matches("(?s).*[A-Za-z].*")
-                || !value.matches("(?s).*[0-9].*")) throw new IllegalArgumentException("密码须为 6–20 位且包含字母和数字。");
+        if (value.length() < 6 || value.length() > 20 || value.chars().noneMatch(Character::isLetter)
+                || value.chars().noneMatch(Character::isDigit)) throw new IllegalArgumentException("密码须为 6–20 位且包含字母和数字。");
         return value;
     }
 
@@ -267,8 +320,9 @@ public final class Desktop extends JFrame {
     }
 
     void setIdentity(SessionUser user) {
-        identity.setText("%s [%s]　信用 %d".formatted(user.getNickname(), user.isAdmin() ? "管理员" : "学生", user.getCreditScore()));
+        displayed = user;
         identity.putClientProperty("html.disable", true);
+        identity.setText("%s [%s]　信用 %d".formatted(user.getNickname(), user.isAdmin() ? "管理员" : "学生", user.getCreditScore()));
     }
 
     private void refreshScreen() { screen.revalidate(); screen.repaint(); }

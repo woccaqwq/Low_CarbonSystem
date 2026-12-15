@@ -125,4 +125,16 @@ class ConcurrencyInvariantTest extends SystemTestFixture {
     private interface ConcurrentAction {
         void run() throws BusinessException;
     }
+
+    @Test
+    void concurrentPublishCreatesOnlyOneItemAndAudit() throws Exception {
+        seedStudent("publisher", "发布人");
+        int child = seedCategory("教材");
+        var owner = login("publisher");
+        var form = itemForm(child, "并发发布", 1);
+        var outcomes = runConcurrently(() -> bundle.itemService().publish(form, owner));
+        assertEquals(1, outcomes.stream().filter(Boolean::booleanValue).count());
+        assertEquals(1, countSql("SELECT count(*) FROM item"));
+        assertEquals(1, countSql("SELECT count(*) FROM operation_log WHERE action='ITEM_PUBLISH'"));
+    }
 }

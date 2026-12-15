@@ -3,12 +3,12 @@ package com.campus.recycle.ui;
 import com.campus.recycle.entity.PageResult;
 import com.campus.recycle.entity.enums.ItemStatus;
 import com.campus.recycle.entity.enums.TradeType;
-import javax.swing.*;
-import javax.swing.table.AbstractTableModel;
 import java.awt.*;
 import java.awt.event.*;
 import java.util.List;
 import java.util.function.*;
+import javax.swing.*;
+import javax.swing.table.AbstractTableModel;
 
 final class Ui {
     static final int PAGE_SIZE = 20;
@@ -92,6 +92,9 @@ final class Ui {
         String text = input.getText().strip();
         if (text.isEmpty()) return null;
         try {
+            if (!text.matches("[0-9]+(?:\\.[0-9]{1,2})?")) {
+                throw new IllegalArgumentException("请填写非负价格，最多保留两位小数。");
+            }
             double value = Double.parseDouble(text);
             if (Double.isFinite(value) && value >= 0) return value;
         } catch (NumberFormatException ignored) {
@@ -113,7 +116,21 @@ final class Ui {
                 @Override public String getColumnName(int c) { return headers[c]; }
                 @Override public Object getValueAt(int r, int c) { return values.apply(rows.get(r))[c]; }
             };
-            table = new JTable(model);
+            table = new JTable(model) {
+                @Override public String getToolTipText(MouseEvent event) {
+                    int row = rowAtPoint(event.getPoint()), column = columnAtPoint(event.getPoint());
+                    if (row < 0 || column < 0) return null;
+                    String value = java.util.Objects.toString(getValueAt(row, column), "");
+                    if (getFontMetrics(getFont()).stringWidth(value) < getColumnModel().getColumn(column).getWidth()
+                            && !value.contains("\n")) return null;
+                    return "<html><div style='width:260px'>" + value.replace("&", "&amp;")
+                            .replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>") + "</div></html>";
+                }
+            };
+            table.setToolTipText("");
+            var renderer = new javax.swing.table.DefaultTableCellRenderer();
+            renderer.putClientProperty("html.disable", true);
+            table.setDefaultRenderer(Object.class, renderer);
             table.setRowHeight(27);
             table.setFillsViewportHeight(true);
             table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);

@@ -131,6 +131,13 @@ public final class ItemDaoImpl extends BaseDao<Item> implements ItemDao {
                 "UPDATE item SET view_count=view_count+1 WHERE item_id=?", itemId));
     }
     @Override
+    public boolean publishedRecently(Connection connection, int ownerId, String title) {
+        String sql = "SELECT EXISTS(SELECT 1 FROM item WHERE owner_id=? AND title=? "
+                + "AND created_at>datetime('now','localtime','-60 seconds'))";
+        return onConnection(connection, current -> count(current, sql, ownerId, title) != 0);
+    }
+
+    @Override
     public boolean existsOnSale(Connection connection, int itemId) {
         return onConnection(connection, current -> count(current,
                 "SELECT count(*) FROM item WHERE item_id=? AND status=?", itemId, ItemStatus.ON_SALE.name()) != 0);
