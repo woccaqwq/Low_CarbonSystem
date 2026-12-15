@@ -2,18 +2,21 @@ package com.campus.recycle;
 
 import com.campus.recycle.ui.Desktop;
 import com.campus.recycle.util.DBUtil;
+import com.campus.recycle.util.RuntimeLog;
 import javax.swing.*;
-import java.awt.*;
 
 public final class Main {
     private Main() {}
 
     public static void main(String[] args) {
+        RuntimeLog.start();
+        Thread.setDefaultUncaughtExceptionHandler((thread, failure) ->
+                RuntimeLog.failure(Main.class, "uncaught", failure));
         SwingUtilities.invokeLater(() -> {
             try {
                 UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-            } catch (ReflectiveOperationException | UnsupportedLookAndFeelException ignored) {
-                // Use Swing's installed default if the native theme is unavailable.
+            } catch (ReflectiveOperationException | UnsupportedLookAndFeelException failure) {
+                RuntimeLog.failure(Main.class, "lookAndFeel", failure);
             }
             Desktop desktop = new Desktop();
             desktop.open(() -> {
