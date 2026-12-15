@@ -16,11 +16,15 @@ import com.campus.recycle.entity.StatReport;
 import com.campus.recycle.entity.User;
 import com.campus.recycle.entity.enums.FlowStatus;
 import com.campus.recycle.exception.BusinessException;
+import com.campus.recycle.exception.ErrorCode;
 import com.campus.recycle.service.support.Guards;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.WeakHashMap;
 
 /**
  * 用例门面：界面层唯一入口。所有需要身份的用例都在这里从 {@link com.campus.recycle.service.SessionManager}
@@ -29,6 +33,10 @@ import java.util.Optional;
  */
 public final class ApplicationFacade {
     private final ServiceBundle services;
+    private record Scope(int ownerId, boolean platform) {}
+    // 弱键只关联本次登录创建、且调用方仍持有的不可变快照。
+    private final Map<StatReport, Scope> reports =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
     private ApplicationFacade(ServiceBundle services) {
         this.services = services;
@@ -48,7 +56,7 @@ public final class ApplicationFacade {
         return new ApplicationFacade(services);
     }
 
-    /** @return 底层装配，供界面读取只读资源 */
+    /** @return 兼容测试与装配入口，含 DAO，桌面页面禁止直接使用 */
     public ServiceBundle services() { return services; }
 
     // ---------- 会话 ----------
@@ -66,12 +74,13 @@ public final class ApplicationFacade {
      */
     public SessionUser login(String username, String rawPassword) throws BusinessException {
         SessionUser user = services.userService().login(username, rawPassword);
+        reports.clear();
         services.session().setCurrent(user);
         return user;
     }
 
     /** 退出登录，清空会话快照。 */
-    public void logout() { services.session().logout(); }
+    public void logout() { reports.clear(); services.session().logout(); }
 
     /**
      * 重新读取当前账号，刷新信用分等会变化的展示字段；账号不存在或已禁用时清空会话。
@@ -82,10 +91,11 @@ public final class ApplicationFacade {
         if (current.isEmpty()) { return Optional.empty(); }
         Optional<User> latest = services.users().findById(current.get().getUserId());
         if (latest.isEmpty() || !latest.get().isEnabled()) {
-            services.session().logout();
+            logout();
             return Optional.empty();
         }
         SessionUser refreshed = SessionUser.from(latest.get());
+        if (refreshed.getRole() != current.get().getRole()) reports.clear();
         services.session().setCurrent(refreshed);
         return Optional.of(refreshed);
     }
@@ -188,7 +198,7 @@ public final class ApplicationFacade {
     public PageResult<Favorite> myFavorites(int pageNo, int pageSize) throws BusinessException {
         SessionUser current = requireCurrent();
         PageSpec spec = PageSpec.normalize(pageNo, pageSize);
-        return services.favorites().findByUser(current.getUserId(), spec.getPageNo(), spec.getPageSize());
+        return services.itemService().listFavorites(current.getUserId(), spec.getPageNo(), spec.getPageSize());
     }
 
     /** @return 启用中的分类，供检索筛选与发布表单 @throws BusinessException 未登录 */
@@ -317,8 +327,11 @@ public final class ApplicationFacade {
      * @return 报表快照 @throws BusinessException 非管理员
      */
     public StatReport platformReport(LocalDate from, LocalDate to) throws BusinessException {
-        Guards.requireAdmin(requireCurrent());
-        return services.statService().buildReport(from, to);
+        SessionUser admin = requireCurrent();
+        Guards.requireAdmin(admin);
+        StatReport report = services.statService().buildPlatformReport(from, to, admin);
+        reports.put(report, new Scope(admin.getUserId(), true));
+        return report;
     }
 
     /**
@@ -327,7 +340,10 @@ public final class ApplicationFacade {
      * @return 报表快照 @throws BusinessException 未登录
      */
     public StatReport myReport(LocalDate from, LocalDate to) throws BusinessException {
-        return services.statService().buildPersonalReport(requireCurrent().getUserId(), from, to);
+        int id = requireCurrent().getUserId();
+        StatReport report = services.statService().buildPersonalReport(id, from, to);
+        reports.put(report, new Scope(id, false));
+        return report;
     }
 
     /**
@@ -336,7 +352,11 @@ public final class ApplicationFacade {
      * @throws BusinessException 未登录、参数不合法或导出失败
      */
     public Path exportReport(StatReport report, Path target) throws BusinessException {
-        requireCurrent();
+        SessionUser current = refreshCurrentUser().orElseThrow(() -> new BusinessException(ErrorCode.PERMISSION_DENIED));
+        Scope scope = reports.get(report);
+        if (scope == null || scope.ownerId() != current.getUserId() || (scope.platform() && !current.isAdmin())) {
+            throw new BusinessException(ErrorCode.PERMISSION_DENIED);
+        }
         return services.statService().exportCsv(report, target);
     }
 
@@ -395,6 +415,11 @@ public final class ApplicationFacade {
      * @return 当前会话快照 @throws BusinessException 未登录
      */
     private SessionUser requireCurrent() throws BusinessException {
-        return services.session().requireCurrent();
+        return refreshCurrentUser().orElseThrow(() -> new BusinessException(ErrorCode.PERMISSION_DENIED));
+    }
+
+    /** 按平台报表的闭区间计算活跃度。 */
+    public List<ActiveUserStat> topActiveUsers(int limit, LocalDate from, LocalDate to) {
+        return services.statService().topActiveUsers(limit, from, to, requireCurrent());
     }
 }
