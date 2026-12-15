@@ -121,7 +121,8 @@ public final class CategoryServiceImpl implements CategoryService {
         Guards.requirePositive(categoryId, "categoryId");
         adminGuard.run(admin, connection -> {
             requireExisting(connection, categoryId);
-            if (isReferencedByItem(connection, categoryId)) {
+            if (categories.findAll(connection).stream().anyMatch(c -> Objects.equals(c.getParentId(), categoryId))
+                    || isReferencedByItem(connection, categoryId)) {
                 throw new BusinessException(ErrorCode.CATEGORY_IN_USE);
             }
             Guards.requireUpdated(categories.deleteById(connection, categoryId), "分类删除");

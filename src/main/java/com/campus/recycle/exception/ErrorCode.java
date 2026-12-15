@@ -4,8 +4,10 @@ package com.campus.recycle.exception;
 public enum ErrorCode {
     USER_NOT_FOUND("用户名或密码错误"),
     PASSWORD_ERROR("用户名或密码错误"),
-    USER_DISABLED("账号已被禁用，请联系管理员"),
+    USER_DISABLED("用户名或密码错误"),
     USERNAME_DUPLICATED("该用户名已被占用"),
+    ITEM_DUPLICATED("一分钟内已发布同名物品，请勿重复提交。"),
+    CATEGORY_UNAVAILABLE("请选择启用的二级分类。"),
     ITEM_NOT_ON_SALE("该物品已下架或已流转"),
     ITEM_OWN_SELF("不能对自己发布的物品发起意向"),
     FLOW_DUPLICATED("你已对该物品发起过意向"),

@@ -17,7 +17,7 @@ class Iteration3ServiceApiIntegrationTest extends IntegrationFixture {
     @DisplayName("分类选择：启用列表随启停与父级状态变化")
     void categorySelectionFollowsAvailability() throws Exception {
         seedAdmin("admin01", "管理员");
-        int rootId = seedCategory("教材");
+        int rootId = seedRoot("教材");
         seedCategory("数码");
 
         login("admin01");
@@ -40,7 +40,7 @@ class Iteration3ServiceApiIntegrationTest extends IntegrationFixture {
     void categoryMaintenanceCoversCrudRules() throws Exception {
         seedStudent("seller01", "卖家");
         seedAdmin("admin01", "管理员");
-        int rootId = seedCategory("教材");
+        int rootId = seedRoot("教材");
 
         login("admin01");
         int created = facade.createCategory("数码", null, 2);
@@ -64,8 +64,10 @@ class Iteration3ServiceApiIntegrationTest extends IntegrationFixture {
                 .findFirst().orElseThrow().getName());
 
         // 被物品引用的分类不能删除
-        int published = facade.publishItem(itemForm(rootId, "引用分类的物品", 5));
+        int published = facade.publishItem(itemForm(childId, "引用分类的物品", 5));
         assertTrue(published > 0);
+        assertEquals(ErrorCode.CATEGORY_IN_USE,
+                assertThrows(BusinessException.class, () -> facade.deleteCategory(childId)).getCode());
         BusinessException inUse = assertThrows(BusinessException.class, () -> facade.deleteCategory(rootId));
         assertEquals(ErrorCode.CATEGORY_IN_USE, inUse.getCode());
         facade.deleteCategory(created);

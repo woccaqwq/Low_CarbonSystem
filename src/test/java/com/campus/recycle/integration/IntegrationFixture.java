@@ -78,6 +78,10 @@ abstract class IntegrationFixture {
 
     /** @return 新分类编号 */
     int seedCategory(String name) {
+        return categories.insert(new Category(name, seedRoot(name + "大类"), 0));
+    }
+
+    int seedRoot(String name) {
         return categories.insert(new Category(name, null, 0));
     }
 

@@ -1,6 +1,7 @@
 package com.campus.recycle.entity;
 
 import com.campus.recycle.entity.enums.TradeType;
+import java.math.BigDecimal;
 
 /**
  * 物品发布/修改表单，不含发布人、状态与主键等由 Service 决定的字段。
@@ -34,7 +35,16 @@ public final class ItemForm {
         if (builder.tags == null || builder.tags.codePointCount(0, builder.tags.length()) > 200) {
             throw new IllegalArgumentException("标签不能为 null 或超过 200 字");
         }
-        title = builder.title;
+        if (builder.tradeType == TradeType.SALE && builder.price <= 0) {
+            throw new IllegalArgumentException("售卖价格必须大于 0。");
+        }
+        if (BigDecimal.valueOf(builder.price).stripTrailingZeros().scale() > 2) {
+            throw new IllegalArgumentException("价格最多保留两位小数。");
+        }
+        if (builder.title.indexOf(0) >= 0 || builder.description.indexOf(0) >= 0 || builder.tags.indexOf(0) >= 0) {
+            throw new IllegalArgumentException("物品信息包含无效字符。");
+        }
+        title = builder.title.strip();
         categoryId = builder.categoryId;
         description = builder.description;
         price = builder.price;

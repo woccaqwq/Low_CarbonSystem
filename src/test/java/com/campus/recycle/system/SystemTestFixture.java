@@ -84,7 +84,8 @@ abstract class SystemTestFixture {
 
     /** @return 新分类编号 */
     int seedCategory(String name) {
-        return categories.insert(new Category(name, null, 0));
+        int parent = categories.insert(new Category(name, null, 0));
+        return categories.insert(new Category(name, parent, 0));
     }
 
     /** @return 指定用户登录后的会话快照 */
