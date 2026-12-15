@@ -63,9 +63,8 @@ public final class UserServiceImpl implements UserService {
     @Override
     public SessionUser login(String username, String rawPassword) throws BusinessException {
         User account = authenticate(username, rawPassword);
-        int userId = account.getUserId();
         LocalDateTime now = LocalDateTime.now();
-        return tx.call(connection -> completeLogin(connection, userId, now));
+        return tx.call(connection -> completeLogin(connection, account, now));
     }
 
     /**
@@ -93,12 +92,16 @@ public final class UserServiceImpl implements UserService {
 
     /**
      * 在事务内复核账号可用性、记录登录时间与日志，返回最新快照。
-     * @param connection 事务连接 @param userId 账号编号 @param now 登录时间
+     * @param connection 事务连接 @param account 已认证的账号快照 @param now 登录时间
      * @return 会话快照
      */
-    private SessionUser completeLogin(Connection connection, int userId, LocalDateTime now) {
+    private SessionUser completeLogin(Connection connection, User account, LocalDateTime now) {
+        int userId = account.getUserId();
         User current = users.findById(connection, userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.USER_NOT_FOUND));
+        if (!Objects.equals(current.getPasswordHash(), account.getPasswordHash())) {
+            throw new BusinessException(ErrorCode.PASSWORD_ERROR);
+        }
         if (!current.isEnabled()) {
             throw new BusinessException(ErrorCode.USER_DISABLED);
         }
@@ -143,6 +146,10 @@ public final class UserServiceImpl implements UserService {
         String salt = passwords.generateSalt();
         String hash = passwords.hash(newPwd, salt);
         tx.run(connection -> {
+            User current = Guards.requireActiveUser(users, connection, userId);
+            if (!Objects.equals(current.getPasswordHash(), account.getPasswordHash())) {
+                throw new BusinessException(ErrorCode.PASSWORD_ERROR);
+            }
             Guards.requireUpdated(users.updatePassword(connection, userId, hash, salt), "口令更新");
             logs.insert(connection, AuditLog.of(userId, LogAction.PASSWORD_CHANGE, "口令已更新"));
             return null;

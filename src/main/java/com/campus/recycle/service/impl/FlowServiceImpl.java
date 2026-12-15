@@ -34,6 +34,7 @@ public final class FlowServiceImpl implements FlowService {
     private final FlowRecordDao flows;
     private final ItemDao items;
     private final OperationLogDao logs;
+    private final UserDao users;
     private final DealSettlement settlement;
 
     /** 使用默认连接工厂与 DAO 构造。 */
@@ -54,6 +55,7 @@ public final class FlowServiceImpl implements FlowService {
         this.items = Objects.requireNonNull(items, "items");
         this.logs = Objects.requireNonNull(logs, "logs");
         this.tx = new TxSupport(database);
+        this.users = Objects.requireNonNull(users, "users");
         this.settlement = new DealSettlement(flows, items,
                 new SyncDealEventPublisher(List.of(
                         new CreditScoreListener(users),
@@ -66,6 +68,7 @@ public final class FlowServiceImpl implements FlowService {
         Guards.requirePositive(buyerId, "buyerId");
         Guards.requireLength(remark, Limits.REMARK_MAX_CODE_POINTS, "remark");
         return tx.call(connection -> {
+            Guards.requireActiveUser(users, connection, buyerId);
             Item item = requireOpenItem(connection, itemId, buyerId);
             if (flows.existsPending(connection, itemId, buyerId)) {
                 throw new BusinessException(ErrorCode.FLOW_DUPLICATED);
@@ -81,6 +84,7 @@ public final class FlowServiceImpl implements FlowService {
         Guards.requirePositive(flowId, "flowId");
         Guards.requirePositive(operatorId, "operatorId");
         tx.run(connection -> {
+            Guards.requireActiveUser(users, connection, operatorId);
             FlowRecord record = requireFlow(connection, flowId);
             settlement.settle(connection, record, operatorId);
             return null;
@@ -94,6 +98,7 @@ public final class FlowServiceImpl implements FlowService {
         Guards.requireText(reason, "reason");
         Guards.requireLength(reason, Limits.TEXT_MAX_CODE_POINTS, "reason");
         tx.run(connection -> {
+            Guards.requireActiveUser(users, connection, operatorId);
             FlowRecord record = requireFlow(connection, flowId);
             boolean participant = record.getSellerId() == operatorId || record.getBuyerId() == operatorId;
             if (!participant) {

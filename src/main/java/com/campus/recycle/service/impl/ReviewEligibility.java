@@ -50,6 +50,6 @@ final class ReviewEligibility {
         LocalDateTime basis = record.getFinishedAt() == null ? record.getCreatedAt() : record.getFinishedAt();
         if (basis == null) { return false; }
         LocalDateTime now = LocalDateTime.now();
-        return !now.isBefore(basis) && Duration.between(basis, now).toDays() <= REVIEW_WINDOW_DAYS;
+        return !now.isBefore(basis) && Duration.between(basis, now).compareTo(Duration.ofDays(REVIEW_WINDOW_DAYS)) <= 0;
     }
 }
