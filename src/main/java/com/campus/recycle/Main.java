@@ -13,11 +13,7 @@ public final class Main {
         Thread.setDefaultUncaughtExceptionHandler((thread, failure) ->
                 RuntimeLog.failure(Main.class, "uncaught", failure));
         SwingUtilities.invokeLater(() -> {
-            try {
-                UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-            } catch (ReflectiveOperationException | UnsupportedLookAndFeelException failure) {
-                RuntimeLog.failure(Main.class, "lookAndFeel", failure);
-            }
+            com.campus.recycle.ui.Theme.install();
             Desktop desktop = new Desktop();
             desktop.open(() -> {
                 try (var connection = DBUtil.getInstance().getConnection()) {

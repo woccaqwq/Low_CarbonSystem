@@ -44,15 +44,17 @@ class DesktopWorkflowTest {
             find(pane, JTextField.class, x -> x.getColumns() == 24).setText("界面验收图书");
             find(pane, JComboBox.class, x -> x.getItemCount() > 2).setSelectedIndex(1);
         }, JOptionPane.OK_OPTION);
-        await(() -> hasCell("界面验收图书"), "发布后我的物品");
+        idle();
         capture("04-我的物品");
+        click("紧凑列表");
+        await(() -> hasCell("界面验收图书"), "发布后我的物品");
         modal("编辑", "编辑物品", pane -> {
             find(pane, JTextArea.class, x -> true).setText("跨校区交换，周五交接。");
             if (screenshotsEnabled()) snapshot("16-编辑物品", visibleDialog("编辑物品").getRootPane());
         }, JOptionPane.OK_OPTION);
         idle();
         assertEquals("跨校区交换，周五交接。", app.myItems(1, 20).getItems().get(0).getDescription());
-        click("退出登录");
+        logout();
     }
 
     private void findAndRequestBook() throws Exception {
@@ -60,43 +62,114 @@ class DesktopWorkflowTest {
         edt(() -> find(frame, JTextField.class, j -> j.isShowing() && j.getColumns() == 11).setText("界面验收图书"));
         click("查询");
         idle();
+        click("紧凑列表");
         await(() -> hasCell("界面验收图书"), "查询找到新物品");
         click("收藏 / 取消收藏");
         idle();
         click("我的收藏");
-        await(() -> hasCell("界面验收图书"), "收藏列表");
         capture("05-我的收藏");
+        click("紧凑列表");
+        await(() -> hasCell("界面验收图书"), "收藏列表");
         click("物品大厅");
         await(() -> hasCell("界面验收图书"), "返回物品大厅");
         modal("发起意向", "发起意向", pane -> find(pane, JTextArea.class, x -> true).setText("课后交换"), JOptionPane.OK_OPTION);
         idle();
         click("流转与评价");
+        click("紧凑列表");
         await(() -> hasCell("待确认"), "买方查看记录");
         assertFalse(edt(() -> button("确认成交").isEnabled()));
-        click("退出登录");
+        logout();
     }
 
     private void settleAndReviewBook() throws Exception {
         login("gui_seller", "gui12345");
         click("流转与评价");
+        click("紧凑列表");
         await(() -> hasCell("待确认"), "卖方查看记录");
         modal("确认成交", "确认操作", pane -> {}, JOptionPane.YES_OPTION);
         await(() -> hasCell("已成交"), "卖方确认成交");
+        click("卡片视图");
         capture("06-流转记录");
         modal("评价对方", "评价 ·", pane -> find(pane, JTextArea.class, x -> true).setText("交换顺利"), JOptionPane.OK_OPTION);
         idle();
-        click("退出登录");
+        logout();
         login("gui_buyer", "gui12345");
         click("流转与评价");
+        click("紧凑列表");
         idle();
         selectTab("收到的评价");
         await(() -> hasCell("交换顺利"), "买方看到评价");
+        click("卡片视图");
         capture("07-收到的评价");
+        click("紧凑列表");
         selectTab("流转记录");
         modal("评价对方", "评价 ·", pane -> find(pane, JTextArea.class, x -> true)
                 .setText("图书保存得很好"), JOptionPane.OK_OPTION);
         idle();
         assertEquals(103, app.currentUser().orElseThrow().getCreditScore());
+    }
+
+    @Test
+    void cardsAndTableShareSearchAndFavoritesWithoutCountingPreviews() throws Exception {
+        open();
+        try {
+            login("student1", "123456");
+            String title = "样板验收教材";
+            int child = app.enabledCategories().stream().filter(c -> !c.isRoot()).findFirst().orElseThrow().getCategoryId();
+            int id = app.publishItem(com.campus.recycle.entity.ItemForm.builder().categoryId(child).title(title)
+                    .description("前两章有少量铅笔笔记，可在图书馆一楼面交。").build());
+            sample("无线头戴式耳机", 22, 128);
+            sample("可调节护眼台灯", 41, 36);
+            sample("帆布单肩包", 42, 18);
+            sample("便携机械键盘", 23, 85);
+            logout();
+            login("student2", "123456");
+            capture("22-多行物品大厅");
+            assertTrue(showingButton("帆布单肩包"));
+            searchFor(title);
+            assertTrue(showingButton(title));
+            click("收藏");
+            idle();
+            assertTrue(app.isFavorite(id));
+            click("紧凑列表");
+            assertTrue(hasCell(title));
+            click("卡片视图");
+            assertTrue(showingButton(title));
+            assertEquals(1, app.itemDetail(id).orElseThrow().getViewCount());
+            modal(title, title, pane -> {
+                if (screenshotsEnabled()) snapshot("21-物品详情", visibleDialog(title).getRootPane());
+            }, JOptionPane.CLOSED_OPTION);
+            assertEquals(3, app.itemDetail(id).orElseThrow().getViewCount());
+            click("我的收藏");
+            idle();
+            click("收藏");
+            idle();
+            assertFalse(app.isFavorite(id));
+            click("物品大厅");
+            idle();
+            click("筛选");
+            capture("19-筛选");
+            click("紧凑列表");
+            capture("20-紧凑列表");
+            edt(() -> frame.setSize(860, 570));
+            capture("23-窄窗口筛选");
+            edt(() -> {
+                for (String name : List.of("发起意向", "查询", "下一页", "收藏 / 取消收藏")) {
+                    JButton b = button(name);
+                    Rectangle visible = b.getVisibleRect();
+                    assertEquals(b.getWidth(), visible.width, name);
+                    assertEquals(b.getHeight(), visible.height, name);
+                }
+            });
+            click("个人统计");
+            idle();
+            capture("24-窄窗口统计");
+        } finally { close(); }
+    }
+
+    private void sample(String title, int category, int price) {
+        app.publishItem(com.campus.recycle.entity.ItemForm.builder().categoryId(category).title(title)
+                .tradeType(com.campus.recycle.entity.enums.TradeType.SALE).price(price).build());
     }
 
     private void exportPersonalReport() throws Exception {
@@ -135,14 +208,14 @@ class DesktopWorkflowTest {
             modal("启用 / 禁用", "确认操作", pane -> {}, JOptionPane.YES_OPTION);
             idle();
             assertFalse(hasCell("禁用"));
-            selectTab("违规下架");
+            click("违规物品处理");
             idle();
             capture("10-违规物品处理");
             modal("违规下架", "违规下架 ·", pane -> find(pane, JTextArea.class, x -> true)
                     .setText("验收用下架原因"), JOptionPane.OK_OPTION);
             acceptDialog("确认操作", JOptionPane.YES_OPTION);
             idle();
-            selectTab("分类维护");
+            click("分类维护");
             idle();
             modal("新增", "新增分类", pane -> find(pane, JTextField.class, x -> x.getColumns() == 19)
                     .setText("界面测试分类"), JOptionPane.OK_OPTION);
@@ -156,12 +229,12 @@ class DesktopWorkflowTest {
             modal("启用 / 停用", "确认操作", pane -> {}, JOptionPane.YES_OPTION);
             await(() -> hasCell("停用"), "管理员停用分类");
             capture("11-分类维护");
-            selectTab("操作日志");
+            click("操作日志");
             idle();
             assertTrue(edt(() -> find(frame, JTable.class, JTable::isShowing).getRowCount() > 0));
             assertTrue(hasCell("ADMIN_OFFLINE"));
             capture("14-操作日志");
-            selectTab("平台统计");
+            click("平台统计");
             await(() -> showingButton("导出 CSV") && edt(() -> button("导出 CSV").isEnabled()), "平台报表生成");
             capture("12-平台统计");
             selectTab("月度成交图");
@@ -169,7 +242,7 @@ class DesktopWorkflowTest {
             selectTab("活跃用户");
             capture("15-活跃用户");
             assertTrue(edt(() -> find(frame, JTable.class, JTable::isShowing).getColumnCount() == 5));
-            click("退出登录");
+            logout();
             login("student1", "123456");
             assertFalse(showingButton("后台管理"));
             assertFalse(showingButton("导出 CSV"));
@@ -185,10 +258,7 @@ class DesktopWorkflowTest {
 
     private void open() throws Exception {
         assumeFalse(GraphicsEnvironment.isHeadless(), "桌面工作流测试需要图形会话");
-        if (screenshotsEnabled()) edt(() -> {
-            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-            return null;
-        });
+        edt(Theme::install);
         DBUtil db = DBUtil.forPath(directory.resolve("ui.db"));
         app = ApplicationFacade.create(ServiceBundle.forDatabase(db));
         app.logout();
@@ -233,6 +303,11 @@ class DesktopWorkflowTest {
         await(() -> edt(() -> !frame.getGlassPane().isVisible()), "后台任务完成");
     }
 
+    private void logout() throws Exception {
+        modal("退出登录", "确认操作", pane -> {}, JOptionPane.YES_OPTION);
+        await(() -> showingButton("登录"), "已退出");
+    }
+
     private void click(String label) throws Exception {
         idle();
         edt(() -> {
@@ -260,7 +335,17 @@ class DesktopWorkflowTest {
     }
 
     private JButton button(String label) {
-        return find(frame, JButton.class, b -> b.isShowing() && label.equals(b.getText()));
+        if (List.of("退出登录", "修改密码", "刷新信用").contains(label)) {
+            JButton menu = find(frame, JButton.class, b -> b.isShowing() && "账号菜单".equals(b.getName()));
+            menu.doClick(0);
+            for (MenuElement element : MenuSelectionManager.defaultManager().getSelectedPath()) {
+                if (element instanceof JPopupMenu popup)
+                    return find(popup, JButton.class, b -> label.equals(b.getText()));
+            }
+            throw new AssertionError("账号菜单未弹出");
+        }
+        return find(frame, JButton.class, b -> b.isShowing()
+                && (label.equals(b.getText()) || label.equals(b.getName())));
     }
 
     private boolean hasCell(String value) {
@@ -347,8 +432,9 @@ class DesktopWorkflowTest {
             var gate = new java.util.concurrent.CountDownLatch(1);
             try {
                 edt(() -> {
+                    JButton signOut = button("退出登录");
                     frame.run(() -> gate.await(5, TimeUnit.SECONDS), done -> assertTrue(done));
-                    button("退出登录").doClick(0);
+                    signOut.doClick(0);
                     assertTrue(frame.getGlassPane().isVisible());
                     assertTrue(app.isLoggedIn());
                 });
@@ -365,14 +451,19 @@ class DesktopWorkflowTest {
                 find(dialog, JComboBox.class, x -> x.getItemCount() == 2).setSelectedIndex(1);
                 find(dialog, JOptionPane.class, x -> true).setValue(JOptionPane.OK_OPTION);
             });
-            dismissError("售卖价格必须大于 0");
-            await(() -> edt(() -> visibleDialog("发布物品") != null), "恢复表单");
+            await(() -> edt(() -> {
+                var form = visibleDialog("发布物品");
+                return form != null && all(form, JLabel.class).stream().anyMatch(l ->
+                        l.isShowing() && l.getText() != null && l.getText().contains("售卖价格必须大于 0"));
+            }), "原表单内提示售卖价错误");
+            if (screenshotsEnabled()) edt(() -> snapshot("17-校验提示", visibleDialog("发布物品").getRootPane()));
             edt(() -> {
                 var dialog = visibleDialog("发布物品");
                 assertEquals("表单保留测试", find(dialog, JTextField.class, x -> x.getColumns() == 24).getText());
                 find(dialog, JTextField.class, x -> x.getColumns() == 12).setText("9.99");
                 find(dialog, JOptionPane.class, x -> true).setValue(JOptionPane.OK_OPTION);
             });
+            click("紧凑列表");
             await(() -> hasCell("表单保留测试"), "重新提交成功");
             modal("下架", "确认操作", pane -> {}, JOptionPane.YES_OPTION);
             idle();
@@ -388,7 +479,6 @@ class DesktopWorkflowTest {
                 if (dialog == null) return false;
                 var pane = find(dialog, JOptionPane.class, x -> true);
                 assertTrue(String.valueOf(pane.getMessage()).contains(expected));
-                if (screenshotsEnabled() && expected.contains("售卖价格")) snapshot("17-校验提示", dialog.getRootPane());
                 pane.setValue(JOptionPane.OK_OPTION);
                 return true;
             })) return;
@@ -403,6 +493,7 @@ class DesktopWorkflowTest {
         try {
             login("student2", "123456");
             click("流转与评价");
+            click("紧凑列表");
             idle();
             selectRowByStatus("待确认");
             String remark = edt(() -> {
@@ -425,6 +516,7 @@ class DesktopWorkflowTest {
             idle();
             edt(() -> frame.setSize(860, 570));
             searchFor("分页验收");
+            click("紧凑列表");
             click("下一页");
             idle();
             assertEquals(1, edt(() -> find(frame, JTable.class, JTable::isShowing).getRowCount()).intValue());
@@ -435,6 +527,7 @@ class DesktopWorkflowTest {
             assertFalse(edt(() -> button("下一页").isEnabled()));
             assertTrue(edt(() -> all(frame, JLabel.class).stream().anyMatch(
                     label -> label.isShowing() && "没有符合条件的记录".equals(label.getText()))));
+            click("卡片视图");
             capture("18-缩放与空列表");
         } finally { close(); }
     }
@@ -467,7 +560,7 @@ class DesktopWorkflowTest {
                 fields.get(1).setText("校园测试19");
             }, JOptionPane.OK_OPTION);
             idle();
-            click("退出登录");
+            logout();
             login("student2", "校园测试19");
             click("个人统计");
             await(() -> showingButton("导出 CSV") && edt(() -> button("导出 CSV").isEnabled()), "个人报表就绪");

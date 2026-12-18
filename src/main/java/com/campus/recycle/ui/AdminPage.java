@@ -1,33 +1,30 @@
 package com.campus.recycle.ui;
 
 import com.campus.recycle.entity.*;
-import java.awt.BorderLayout;
 import java.util.List;
 import java.util.Objects;
 import javax.swing.*;
 
-final class AdminPage extends JPanel {
-    private final JTabbedPane tabs = new JTabbedPane();
-    private final Runnable[] loaders;
+final class AdminPage {
+    interface Navigation {
+        void add(String name, JComponent page, Runnable refresh);
+    }
 
-    AdminPage(Desktop desktop) {
-        super(new BorderLayout());
+    private final Desktop desktop;
+    AdminPage(Desktop desktop) { this.desktop = desktop; }
+
+    void populate(Navigation nav) {
         Users users = new Users(desktop);
         ItemsPage moderation = new ItemsPage(desktop, ItemsPage.Mode.MODERATE);
         Categories categories = new Categories(desktop);
         ReportPage report = new ReportPage(desktop, true);
         Logs logs = new Logs(desktop);
-        tabs.addTab("用户管理", users.panel);
-        tabs.addTab("违规下架", moderation.component());
-        tabs.addTab("分类维护", categories.panel);
-        tabs.addTab("平台统计", report);
-        tabs.addTab("操作日志", logs.panel);
-        loaders = new Runnable[]{users::refresh, moderation::open, categories::refresh, report::refresh, logs::refresh};
-        tabs.addChangeListener(e -> desktop.invoke(this::refresh));
-        add(tabs);
+        nav.add("用户管理", users.panel, users::refresh);
+        nav.add("违规物品处理", moderation.component(), moderation::open);
+        nav.add("分类维护", categories.panel, categories::refresh);
+        nav.add("平台统计", report, report::refresh);
+        nav.add("操作日志", logs.panel, logs::refresh);
     }
-
-    void refresh() { loaders[tabs.getSelectedIndex()].run(); }
 
     private record UserRow(int id, String username, String nickname, boolean admin, int credit, boolean enabled) {
         static UserRow from(User user) {
@@ -48,6 +45,7 @@ final class AdminPage extends JPanel {
         Users(Desktop desktop) {
             this.desktop = desktop;
             pager = new Ui.Pager(desktop, this::load);
+            keyword.putClientProperty("JTextField.placeholderText", "搜索用户名或昵称");
             keyword.addActionListener(e -> desktop.invoke(this::search));
             panel = Ui.page("用户管理", Ui.row(keyword, desktop.button("查询", this::search)), grid.scroll,
                     Ui.row(desktop.button("启用 / 禁用", this::toggle), pager.panel));
@@ -157,7 +155,9 @@ final class AdminPage extends JPanel {
         private void detail() {
             OperationLog log = grid.selected();
             if (log == null) return;
-            JTextArea text = Ui.area(log.getDetail(), 7);
+            JTextArea text = Ui.area("操作人  " + log.getUsername() + "\n动作  "
+                    + Ui.actionName(log.getAction()) + "  (" + log.getAction() + ")\n时间  "
+                    + log.getCreatedAt() + "\n\n" + log.getDetail(), 8);
             text.setEditable(false);
             JOptionPane.showMessageDialog(desktop, new JScrollPane(text), "操作详情", JOptionPane.PLAIN_MESSAGE);
         }

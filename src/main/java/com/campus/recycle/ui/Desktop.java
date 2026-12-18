@@ -19,7 +19,10 @@ public final class Desktop extends JFrame {
     private SessionUser displayed;
     private final JPanel screen = new JPanel(new BorderLayout());
     private final JLabel status = new JLabel(" ");
-    private final JLabel identity = new JLabel();
+    private final JLabel identity = Theme.label("", 14, Theme.INK, true);
+    private final JLabel score = Theme.label("", 12, Theme.MUTED, false);
+    private final JLabel avatar = Theme.label("", 16, Theme.BLUE, true);
+    private final javax.swing.Timer clearNotice = new javax.swing.Timer(4500, e -> status.setText(" "));
     private final JPanel blocker = new JPanel();
     private ApplicationFacade facade;
     private boolean busy;
@@ -30,7 +33,11 @@ public final class Desktop extends JFrame {
     public Desktop() {
         super("低碳校园 · 资源循环流转");
         JPanel content = new JPanel(new BorderLayout());
-        status.setBorder(BorderFactory.createEmptyBorder(6, 14, 6, 14));
+        clearNotice.setRepeats(false);
+        setIconImage(Theme.image("logo"));
+        status.setForeground(Theme.BLUE);
+        status.setHorizontalAlignment(SwingConstants.CENTER);
+        status.setBorder(Theme.pad(1, 14, 5, 14));
         content.add(screen, BorderLayout.CENTER);
         content.add(status, BorderLayout.SOUTH);
         setContentPane(content);
@@ -42,22 +49,30 @@ public final class Desktop extends JFrame {
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setMinimumSize(new Dimension(860, 570));
         Rectangle area = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
-        setSize(Math.min(area.width, 1090), Math.min(area.height, 700));
+        setSize(Math.min(area.width, 1366), Math.min(area.height, 810));
         setLocationRelativeTo(null);
         shortcut("F5", "reload", () -> reload.run());
         shortcut("control F", "search", () -> search.run());
     }
 
     public void open(Callable<ApplicationFacade> start) {
-        screen.add(Ui.heading("正在准备校园循环系统…"), BorderLayout.CENTER);
+        screen.removeAll();
+        JPanel startPage = new JPanel(new GridBagLayout());
+        JPanel message = new JPanel(new GridLayout(0, 1, 0, 12));
+        message.add(Theme.brand());
+        message.add(Theme.label("正在准备校园循环系统…", 15, Theme.MUTED, false));
+        startPage.add(message);
+        screen.add(startPage);
         setVisible(true);
         run(start, result -> {
             facade = result;
             loginScreen();
         }, error -> {
             error("无法打开数据库。请检查路径和写入权限后重试。", error);
-            screen.removeAll();
-            screen.add(Ui.row(button("重试", () -> open(start))), BorderLayout.NORTH);
+            message.removeAll();
+            message.add(Theme.brand());
+            message.add(Ui.heading("无法打开数据库"));
+            message.add(Theme.primary(button("重试", () -> open(start))));
             refreshScreen();
         });
     }
@@ -66,6 +81,11 @@ public final class Desktop extends JFrame {
 
     JButton button(String text, Runnable action) {
         JButton button = new JButton(text);
+        switch (text) {
+            case "查询", "确认成交", "发布物品", "新增", "发起意向", "生成报表", "导出 CSV" -> Theme.primary(button);
+            case "删除", "下架", "违规下架" -> button.setForeground(Theme.RED);
+        }
+        button.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         button.addActionListener(event -> invoke(action));
         return button;
     }
@@ -92,6 +112,7 @@ public final class Desktop extends JFrame {
         busy = true;
         blocker.setVisible(true);
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+        clearNotice.stop();
         status.setText("处理中…");
         new SwingWorker<T, Void>() {
             private final SessionUser expected = displayed;
@@ -140,7 +161,7 @@ public final class Desktop extends JFrame {
         run(() -> { work.run(); return null; }, ignored -> completed.run());
     }
 
-    void notice(String message) { status.setText(message); }
+    void notice(String message) { status.setText(message); clearNotice.restart(); }
 
     void showFailure(Throwable cause) {
         if (cause instanceof BusinessException || cause instanceof IllegalArgumentException) {
@@ -183,9 +204,17 @@ public final class Desktop extends JFrame {
 
     /** 重用原表单，提示后仍保留用户输入。 */
     <T> T validatedDialog(String title, Component form, Supplier<T> read) {
-        while (dialog(title, form)) {
+        JPanel body = Theme.clear(new BorderLayout(0, 4));
+        JLabel hint = Theme.label("", 13, Theme.RED, false);
+        hint.setVisible(false);
+        body.add(form);
+        body.add(hint, BorderLayout.SOUTH);
+        while (dialog(title, body)) {
             try { return read.get(); }
-            catch (IllegalArgumentException invalid) { error(invalid.getMessage(), null); }
+            catch (IllegalArgumentException invalid) {
+                hint.setText(invalid.getMessage());
+                hint.setVisible(true);
+            }
         }
         return null;
     }
@@ -213,13 +242,10 @@ public final class Desktop extends JFrame {
             run(() -> app().login(username, secret), this::home);
         });
         JButton register = button("注册学生账号", () -> register(account));
-        JPanel panel = new JPanel(new BorderLayout(0, 18));
-        panel.add(Ui.heading("低碳校园 · 资源循环流转"), BorderLayout.NORTH);
-        panel.add(Ui.form("用户名", account, "密码", password), BorderLayout.CENTER);
-        panel.add(Ui.row(login, register), BorderLayout.SOUTH);
-        JPanel center = new JPanel(new GridBagLayout());
-        center.add(panel);
-        screen.add(center);
+        account.putClientProperty("JTextField.placeholderText", "请输入用户名");
+        password.putClientProperty("JTextField.placeholderText", "请输入密码");
+        screen.add(new AccessPanel("欢迎回来", Ui.form("用户名", account, "密码", password), login,
+                Ui.row(Theme.label("还没有账号？", 14, Theme.MUTED, false), Theme.link(register, Theme.BLUE))));
         getRootPane().setDefaultButton(login);
         refreshScreen();
         account.requestFocusInWindow();
@@ -233,8 +259,11 @@ public final class Desktop extends JFrame {
         JTextField user = new JTextField(account.getText(), 19);
         JTextField nick = new JTextField(19);
         JPasswordField pwd = new JPasswordField(19);
-        if (!dialog("注册学生账号", Ui.form("用户名（字母、数字或下划线）", user, "昵称", nick,
-                "密码（6–20 位，含字母与数字）", pwd))) return;
+        JPanel registration = new AccessPanel("注册学生账号",
+                Ui.form("用户名（3–20 位字母、数字或下划线）", user, "昵称", nick,
+                        "密码（6–20 位，含字母与数字）", pwd), null, null);
+        registration.setPreferredSize(new Dimension(Math.min(890, getWidth()-70), Math.min(490, getHeight()-140)));
+        if (!dialog("注册学生账号", registration)) return;
         String name = user.getText().strip();
         if (!name.matches("[A-Za-z0-9_]{3,20}")) throw new IllegalArgumentException("用户名须为 3–20 位字母、数字或下划线。");
         String nameShown = checkedText(nick.getText(), true, 30, "昵称");
@@ -274,20 +303,20 @@ public final class Desktop extends JFrame {
         screen.removeAll();
         getRootPane().setDefaultButton(null);
         setIdentity(user);
-        JPanel bar = Ui.row(identity, button("刷新信用", () -> run(app()::refreshCurrentUser, account -> {
-            if (account.isPresent()) setIdentity(account.get()); else loginScreen();
-        })), button("修改密码", this::changePassword), button("退出登录", () -> {
-            app().logout();
-            loginScreen();
-            notice("已退出登录。");
-        }));
-        bar.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
-        screen.add(bar, BorderLayout.NORTH);
-        JPanel nav = new JPanel(new GridLayout(0, 1, 0, 7));
-        nav.setBorder(BorderFactory.createEmptyBorder(18, 12, 15, 5));
-        JPanel navigation = new JPanel(new BorderLayout());
-        navigation.add(nav, BorderLayout.NORTH);
-        screen.add(navigation, BorderLayout.WEST);
+        JPanel sidebar = new JPanel(new BorderLayout());
+        sidebar.setBackground(Color.WHITE);
+        sidebar.setPreferredSize(new Dimension(208, 0));
+        sidebar.setBorder(Theme.pad(22, 14, 14, 14));
+        JLabel brand = Theme.brand();
+        brand.setBorder(Theme.pad(0, 8, 22, 0));
+        sidebar.add(brand, BorderLayout.NORTH);
+
+        JPanel nav = Theme.clear(new GridLayout(0, 1, 0, 5));
+        JPanel menus = Theme.clear(new BorderLayout());
+        menus.add(nav, BorderLayout.NORTH);
+        sidebar.add(menus);
+        sidebar.add(profile(), BorderLayout.SOUTH);
+        screen.add(sidebar, BorderLayout.WEST);
         JPanel panel = new JPanel(new BorderLayout());
         screen.add(panel, BorderLayout.CENTER);
 
@@ -302,27 +331,106 @@ public final class Desktop extends JFrame {
         ReportPage personal = new ReportPage(this, false);
         addPage(nav, panel, "个人统计", personal, personal::refresh, () -> {});
         if (user.isAdmin()) {
+            JPanel tools = Theme.clear(new GridLayout(0, 1, 0, 5));
             AdminPage admin = new AdminPage(this);
-            addPage(nav, panel, "后台管理", admin, admin::refresh, () -> {});
+            admin.populate((name, page, refresh) -> addPage(tools, panel, name, page, refresh, () -> {}));
+            nav.add(navButton("后台管理", "ShieldAlert", () -> switchMenu(menus, tools)));
+            tools.add(navButton("返回集市", "ArrowLeft", () -> switchMenu(menus, nav)));
         }
         ((JButton) nav.getComponent(0)).doClick(0);
     }
 
     private void addPage(JPanel nav, JPanel panel, String name, JComponent content, Runnable refresh, Runnable focus) {
-        nav.add(button(name, () -> {
+        String key = switch (name) {
+            case "物品大厅" -> "Store";
+            case "我的物品" -> "Package";
+            case "我的收藏" -> "Heart";
+            case "流转与评价" -> "ArrowLeftRight";
+            case "个人统计" -> "ChartPie";
+            case "用户管理" -> "Users";
+            case "违规物品处理" -> "ShieldAlert";
+            case "分类维护" -> "Layers";
+            case "平台统计" -> "ChartColumn";
+            default -> "ScrollText";
+        };
+        JButton entry = navButton(name, key, () -> {
+            for (Component node : nav.getComponents()) {
+                JButton item = (JButton) node;
+                boolean active = name.equals(item.getText());
+                item.setBackground(active ? new Color(0xeeeffd) : Color.WHITE);
+                item.setForeground(active ? Theme.BLUE : Theme.MUTED);
+                item.setFont(item.getFont().deriveFont(active ? Font.BOLD : Font.PLAIN));
+            }
             panel.removeAll();
             panel.add(content, BorderLayout.CENTER);
             reload = refresh;
             search = focus;
             refreshScreen();
             refresh.run();
+        });
+        nav.add(entry);
+    }
+
+    private JButton navButton(String name, String icon, Runnable open) {
+        JButton b = button(name, open);
+        Theme.symbol(b, icon);
+        b.setIconTextGap(12);
+        b.setHorizontalAlignment(SwingConstants.LEFT);
+        b.setPreferredSize(new Dimension(164, 43));
+        b.putClientProperty("FlatLaf.style", "borderWidth: 0; focusWidth: 0; arc: 20; hoverBackground: #f2f3fd");
+        return b;
+    }
+
+    private void switchMenu(JPanel host, JPanel menu) {
+        host.removeAll();
+        host.add(menu, BorderLayout.NORTH);
+        ((JButton)menu.getComponent(0)).doClick(0);
+    }
+
+    private JPanel profile() {
+        JPanel box = Theme.clear(new BorderLayout(6, 0));
+        JPanel text = Theme.clear(new GridLayout(2, 1));
+        text.add(identity);
+        text.add(score);
+        avatar.setOpaque(true);
+        avatar.setHorizontalAlignment(SwingConstants.CENTER);
+        avatar.setBackground(Theme.LAVENDER);
+        avatar.setPreferredSize(new Dimension(37, 37));
+        box.add(avatar, BorderLayout.WEST);
+        box.add(text);
+        JButton menu = Theme.link(new JButton(), Theme.MUTED);
+        menu.setPreferredSize(new Dimension(26, 32));
+        Theme.symbol(menu, "Settings");
+        menu.setToolTipText("账号菜单");
+        menu.getAccessibleContext().setAccessibleName("账号菜单");
+        menu.setName("账号菜单");
+        JPopupMenu popup = new JPopupMenu();
+        popup.setLayout(new GridLayout(0, 1, 0, 3));
+        popup.add(navButton("刷新信用", "RefreshCw", () -> run(app()::refreshCurrentUser, account -> {
+            if (account.isPresent()) setIdentity(account.get()); else loginScreen();
+        })));
+        popup.add(navButton("修改密码", "KeyRound", this::changePassword));
+        popup.add(navButton("退出登录", "LogOut", () -> {
+            if (!confirm("确认退出当前账号并返回登录页？")) return;
+            app().logout();
+            loginScreen();
+            notice("已退出登录。");
         }));
+        for (Component c : popup.getComponents()) {
+            ((JButton)c).addActionListener(e -> popup.setVisible(false));
+        }
+        menu.addActionListener(e -> invoke(() -> popup.show(box, 0, -popup.getPreferredSize().height-6)));
+        box.add(menu, BorderLayout.EAST);
+        return box;
     }
 
     void setIdentity(SessionUser user) {
         displayed = user;
-        identity.putClientProperty("html.disable", true);
-        identity.setText("%s [%s]　信用 %d".formatted(user.getNickname(), user.isAdmin() ? "管理员" : "学生", user.getCreditScore()));
+        String name = user.getNickname();
+        identity.setText(name);
+        avatar.setText(name.isEmpty() ? "我" : name.substring(0, name.offsetByCodePoints(0, 1)));
+        score.setText((user.isAdmin() ? "管理员" : "学生") + " · 信用 " + user.getCreditScore());
+        identity.setToolTipText(name + "  " + score.getText());
     }
 
     private void refreshScreen() { screen.revalidate(); screen.repaint(); }
