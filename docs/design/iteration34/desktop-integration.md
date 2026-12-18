@@ -2,6 +2,14 @@
 
 学生和管理员使用同一个窗口。登录后先进入物品大厅，左侧菜单按角色生成。页面通过 [ApplicationFacade](../../../src/main/java/com/campus/recycle/application/ApplicationFacade.java) 提交操作，当前操作人的身份来自会话。每次切换账号，窗口重新创建导航、页面和报表。
 
+## 桌面版面与组件
+
+[Theme](../../../src/main/java/com/campus/recycle/ui/Theme.java) 统一 FlatLaf 主题、字体、颜色和插画资源。[AccessPanel](../../../src/main/java/com/campus/recycle/ui/AccessPanel.java) 按可用宽度布局登录与注册。桌面程序从类路径加载插画和图标，运行时不依赖 HTML、浏览器或网络。
+
+[ItemsPage](../../../src/main/java/com/campus/recycle/ui/ItemsPage.java) 在后台查询后，把同一页数据交给卡片与表格。卡片操作以当前页的对应行为准。绘制卡片不调用 `itemDetail`，避免浏览量随翻页增加。物品分类由数据库提供，插画只作类别示意。启用的一级分类可快捷筛选，下拉框保留完整的一级与二级分类。
+
+[FlowPage](../../../src/main/java/com/campus/recycle/ui/FlowPage.java) 沿用发布人、意向方和流转状态控制操作，成交后的可评价性仍由门面检查。统计概览按成交记录绘制趋势和分类分布，减排估算仍以已流转物品为基数。详见[操作与截图](../../final/swing.md)。
+
 ## 页面如何调用业务
 
 ```mermaid
@@ -28,14 +36,14 @@ flowchart TD
 
 上图同时展示装配关系与调用关系。启动时通过门面的默认工厂装配服务，窗口只访问门面。门面根据当前用户编号更新账号快照，管理操作在业务事务中再次核验身份。成交监听器与原结算共用连接，业务审计写入 SQLite，运行故障另写文件。
 
-[Desktop](../../../src/main/java/com/campus/recycle/ui/Desktop.java) 在事件分派线程读取输入，通过 `SwingWorker` 执行查询或写入。窗口一次处理一个后台任务。任务完成后，页面更新表格、恢复按钮并显示结果。F5 刷新当前页面，在大厅按 Ctrl+F 可直接输入关键词。
+[Desktop](../../../src/main/java/com/campus/recycle/ui/Desktop.java) 在事件分派线程读取输入，通过 `SwingWorker` 执行查询或写入。窗口一次处理一个后台任务。任务完成后，页面更新卡片、表格和图表、恢复按钮并显示结果。F5 刷新当前页面，在大厅按 Ctrl+F 可直接输入关键词。
 
 | 页面 | 读取与操作 | 刷新规则 |
 | --- | --- | --- |
 | [物品与收藏](../../../src/main/java/com/campus/recycle/ui/ItemsPage.java) | 大厅和违规处理共用检索条件，个人物品与收藏各自分页。 | 应用新条件时从第一页开始。取消收藏后若当前页为空，则返回最后一个有效页。 |
 | [流转与评价](../../../src/main/java/com/campus/recycle/ui/FlowPage.java) | 按状态查询本人记录，再按“我发起的”或“我收到的”筛选。 | 成交或评价后刷新当前身份、流转记录和收到的评价。 |
 | [统计](../../../src/main/java/com/campus/recycle/ui/ReportPage.java) | 个人与平台报表共享概览、分类明细、月表和月度成交图。 | 重新查询期间暂停导出，生成成功后保存本次报表。 |
-| [后台管理](../../../src/main/java/com/campus/recycle/ui/AdminPage.java) | 用户管理、违规下架、分类维护、平台统计、操作日志。 | 切换标签时读取对应数据。违规下架与平台统计复用物品页和统计页。 |
+| [后台管理](../../../src/main/java/com/campus/recycle/ui/AdminPage.java) | 用户管理、违规下架、分类维护、平台统计、操作日志。 | 切换后台侧栏菜单时读取对应数据。违规下架与平台统计复用物品页和统计页。 |
 
 ## 组件复用与规则调整
 

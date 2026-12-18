@@ -1,8 +1,12 @@
 # 低碳校园资源循环流转桌面系统
 
-> 2026-12-14 本地交付候选版 `0.4.0-SNAPSHOT` · [运行与部署](docs/final/README.md) · [35 项验收清单](docs/final/acceptance.md) · [测试与覆盖率](docs/final/testing.md) · [截图](docs/final/screens.md) · [成员三总结与跨模块评审](docs/final/review.md) · [提交记录](docs/final/history.md)。原[迭代四测试报告](文本文档/06_迭代4_系统测试报告.docx)保留当时基线。
+> `0.4.0-SNAPSHOT` · [新版 Swing 界面与复测](docs/final/swing.md) · [图文操作指南](文本文档/07_桌面界面设计与操作指南.docx) · [运行与部署](docs/final/README.md) · [35 项验收清单](docs/final/acceptance.md) · [测试与覆盖率](docs/final/testing.md) · [截图](docs/final/screens.md) · [成员三总结与跨模块评审](docs/final/review.md) · [提交记录](docs/final/history.md)。原[迭代四测试报告](文本文档/06_迭代4_系统测试报告.docx)保留当时基线。
 
 学生可以发布闲置物品，按分类、价格和交易方式查找物品，发起意向并在成交后互相评价。管理员可以维护分类和账号，处理违规物品，查看平台统计与操作日志。系统使用 Swing 和本地 SQLite 数据库。
+
+![物品大厅实机截图](docs/final/screens/1366x768/03-物品大厅.png)
+
+物品大厅默认以卡片展示。点插画或标题进入详情，点心形图标收藏。需要逐列比较时，可切换到紧凑列表。账号菜单在左下角，管理员通过“后台管理”切换工作区。
 
 ## 启动桌面应用
 
@@ -36,14 +40,14 @@ Windows 用户构建后也可双击 [run-desktop.cmd](run-desktop.cmd)。程序�
 - 新增 `service/event` 事件包（观察者）：成交结算只发布 `DealConfirmedEvent`，信用分与审计改为 `CreditScoreListener`、`DealAuditListener` 响应，新增联动不必改结算代码。
 - `TxSupport` 改用 `BEGIN IMMEDIATE` 开启写事务，修复并发成交/评价时的锁升级失败（系统测试发现）。
 - 新增系统测试 15 项：端到端场景 6、角色权限矩阵 5（覆盖 11 条管理员用例 × 3 角色）、并发不变量 3、性能基线 1。见 [系统测试报告](docs/development/iteration4-system-test-report.md)。
-- 原迭代四基线共 333 项常规测试。交付复测共 348 项，另有 3 项独立性能测试。接口增量见[变更记录](docs/design/iteration34/interface-changes.md)。
-- `maven-shade-plugin` 在打包阶段合入 SQLite JDBC，写入 `Main-Class: com.campus.recycle.Main`，产物为 `target/low-carbon-system.jar`。
+- 原迭代四基线共 333 项常规测试。2026-12-14 交付复测共 348 项，另有 3 项独立性能测试。接口增量见[变更记录](docs/design/iteration34/interface-changes.md)。
+- `maven-shade-plugin` 在打包阶段合入 SQLite JDBC、FlatLaf 和界面资源，写入 `Main-Class: com.campus.recycle.Main`，产物为 `target/low-carbon-system.jar`。
 
 ## 测试
 
 在项目根目录运行 `mvn test`。若使用项目内的依赖缓存，可运行 `mvn "-Dmaven.repo.local=.mvn-cache" test`。首次构建由 Maven 下载依赖。
 
-`DesktopWorkflowTest` 的两项窗口测试需要图形桌面，另有一项日期解析测试。测试报告保存在 `target/surefire-reports/`，可按测试类查看执行和跳过情况。
+`DesktopWorkflowTest` 的六项窗口测试需要图形桌面，另有两项输入校验测试。测试报告保存在 `target/surefire-reports/`，可按测试类查看执行和跳过情况。
 
 性能基线用例默认不进入常规测试集，需要出数据时单独执行：
 
